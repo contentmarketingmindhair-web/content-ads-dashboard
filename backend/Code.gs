@@ -122,7 +122,9 @@ function auth_(pin) {
   const cache = CacheService.getScriptCache();
   const fails = num_(cache.get('fail_all'));
   if (fails > 30) throw new Error('ใส่ PIN ผิดหลายครั้ง กรุณารอ 10 นาที');
-  const u = pin && pins_()[pin];
+  // ถ้าไม่เจอใน cache ให้อ่านแท็บ PIN ใหม่ทันที (PIN ที่เพิ่งเพิ่ม/แก้จะใช้ได้เลย)
+  let u = pin && pins_()[pin];
+  if (pin && !u) { clearPinCache(); u = pins_()[pin]; }
   if (!u) { cache.put('fail_all', String(fails + 1), 600); throw new Error('PIN ไม่ถูกต้อง'); }
   return u;
 }
