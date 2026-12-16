@@ -521,8 +521,10 @@ $('#iGo').onclick = async () => {
   $('#iGo').disabled = false;
 };
 
-/* ---------------- ผลแอดรายคอนเทนต์ (ชีตรายงานรายวัน) ---------------- */
-let R = null, rKey = '', rBusy = false;
+/* ---------------- ผลแอดรายคอนเทนต์ (ผลแอดที่ระบบดึงจาก Meta) ---------------- */
+let R = null, rKey = '', rBusy = false, rSort = {k: 'spend', dir: -1};
+// ค่าเริ่มต้นตอนกดหัวคอลัมน์: ยอดมากไปน้อย ต้นทุนต่อหัวน้อยไปมาก
+const R_DIR = {msgs: -1, cpm: 1, buys: -1, cpb: 1, first: -1, spend: -1, ads: -1};
 const rMonths = () => { if (!R || !R.min) return []; const out = []; let m = R.max.slice(0, 7); while (m >= R.min.slice(0, 7)) { out.push(m); m = prevMonth(m); } return out; };
 const dYear = d => { if (!d) return ''; const [y, m, dd] = ymd(d); return new Date(y, m - 1, dd).toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: 'numeric'}); };
 const lastDay = m => { const [y, mo] = ymd(m); return m + '-' + pad(new Date(y, mo, 0).getDate()); };
@@ -530,9 +532,9 @@ async function loadReport(force) {
   let from = $('#rFrom').value, to = $('#rTo').value;
   const key = from + '|' + to;
   if (rBusy || (!force && R && key === rKey)) return;
-  rBusy = true; $('#rSub').textContent = 'กำลังโหลดข้อมูลจากชีตรายงาน…';
+  rBusy = true; $('#rSub').textContent = 'กำลังโหลดข้อมูล…';
   try {
-    R = await api('archiveReport', from, to);  // ครั้งแรกไม่ส่งช่วง หลังบ้านเลือกเดือนล่าสุดที่มีข้อมูลให้
+    R = await api('adReport', from, to);  // ครั้งแรกไม่ส่งช่วง หลังบ้านเลือกเดือนล่าสุดที่มีข้อมูลให้
     $('#rFrom').value = R.from; $('#rTo').value = R.to; rKey = R.from + '|' + R.to;
     renderReport();
   } catch (err) { $('#rSub').textContent = 'โหลดไม่สำเร็จ: ' + err.message; }
@@ -556,30 +558,41 @@ function renderReport() {
   }
   const rows = Object.values(per).filter(r => r.spend > 0 || r.msgs > 0 || r.buys > 0);
   rows.forEach(r => { r.cpm = r.msgs ? r.spend / r.msgs : null; r.cpb = r.buys ? r.spend / r.buys : null; });
-  const k = $('#rSort').value, inf = v => v == null ? Infinity : v;
-  rows.sort(k === 'cpm' || k === 'cpb' ? (a, b) => inf(a[k]) - inf(b[k]) || b.spend - a.spend : k === 'first' ? (a, b) => b.first.localeCompare(a.first) : (a, b) => b[k] - a[k] || b.spend - a.spend);
+  const {k, dir} = rSort;
+  // ช่องที่ไม่มีค่า (เช่น งบ/ทัก ตอนไม่มีทัก) อยู่ท้ายเสมอ
+  rows.sort((a, b) => a[k] == null ? (b[k] == null ? b.spend - a.spend : 1) : b[k] == null ? -1
+    : (k === 'first' ? a.first.localeCompare(b.first) : a[k] - b[k]) * dir || b.spend - a.spend);
+  if ($('#rSort').value !== k + (dir > 0 ? '+' : '-')) $('#rSort').value = k + (dir > 0 ? '+' : '-');
+  const th = (key, label) => `<th class="n sortable${k === key ? ' on' : ''}" data-k="${key}" aria-sort="${k === key ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button">${label}<i>${k === key ? (dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
   const tot = rows.reduce((s, r) => ({spend: s.spend + r.spend, msgs: s.msgs + r.msgs, buys: s.buys + r.buys}), {spend: 0, msgs: 0, buys: 0});
   const range = f && t ? `${dLabel(f)} – ${dYear(t)}` : 'ทุกช่วง';
   $('#rHead').textContent = `ผลแอดรายคอนเทนต์ · ${cur ? mLong(cur) : range}${br ? ' · ' + br : ''}`;
-  $('#rSub').textContent = rows.length ? `${fmt(rows.length)} คอนเทนต์ที่ยิงแอด ค่าใช้จ่ายรวม ${baht(tot.spend)}` : (R.min ? 'ไม่มีข้อมูลแอดในช่วงนี้' : 'ชีตรายงานยังไม่มีข้อมูล');
-  const kp = [['ค่าใช้จ่ายรวม', baht(tot.spend), 1], ['จำนวนทัก', fmt(tot.msgs)], ['งบ/ทัก', baht(tot.msgs ? tot.spend / tot.msgs : null)], ['จำนวนซื้อ (Meta)', fmt(tot.buys)], ['งบ/ซื้อ', baht(tot.buys ? tot.spend / tot.buys : null)], ['คอนเทนต์ที่ยิง', fmt(rows.length)]];
+  $('#rSub').textContent = rows.length ? `${fmt(rows.length)} คอนเทนต์ที่ยิงแอด ค่าใช้จ่ายรวม ${baht(tot.spend)}` : (R.min ? 'ไม่มีข้อมูลแอดในช่วงนี้' : 'ยังไม่มีผลแอดในระบบ');
+  const kp = [['ค่าใช้จ่ายรวม', baht(tot.spend), 1], ['จำนวนทัก', fmt(tot.msgs)], ['งบ/ทัก', baht(tot.msgs ? tot.spend / tot.msgs : null)], ['จำนวนจอง', fmt(tot.buys)], ['งบ/จอง', baht(tot.buys ? tot.spend / tot.buys : null)], ['คอนเทนต์ที่ยิง', fmt(rows.length)]];
   $('#rKpis').innerHTML = kp.map(([l, v, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div></div>`).join('');
   $('#rTblHead').textContent = br ? `คอนเทนต์ที่ยิงในสาขา${br}` : 'ทุกคอนเทนต์ (รวมทุกสาขา)';
   const card = r => {
     const c = R.codes[r.cid] || {}, post = r.cid.startsWith('POST:') ? r.cid.slice(5) : '';
     const url = safeUrl(c.url) || (post ? 'https://www.facebook.com/' + post : '');
-    const name = c.code ? `<span class="code">${esc(c.code)}</span> <span class="clamp2">${esc(c.title)}</span>` : `<span class="mute">${esc(post ? 'โพสต์ ' + post.split('_')[1] : r.cid)}</span>`;
+    const name = c.code ? `<span class="code">${esc(c.code)}</span> <span class="clamp2">${esc(c.title)}</span>` : (c.title ? `<span class="clamp2">${esc(c.title)}</span>` : `<span class="mute">${esc(post ? 'โพสต์ ' + post.split('_')[1] : 'แอด ' + r.cid.replace(/^AD:/, ''))}</span>`);
     return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}</div></div>`;
   };
-  $('#rTbl').innerHTML = rows.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}<th class="n">จำนวนทัก</th><th class="n">งบ/ทัก</th><th class="n">จำนวนซื้อ</th><th class="n">งบ/ซื้อ</th><th>ยิงครั้งแรก</th><th class="n">ค่าใช้จ่าย</th><th class="n">จำนวนแอด</th></tr></thead><tbody>${
-    rows.map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td>${dLabel(r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
+  $('#rTbl').innerHTML = rows.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}${th('msgs', 'จำนวนทัก')}${th('cpm', 'งบ/ทัก')}${th('buys', 'จำนวนจอง')}${th('cpb', 'งบ/จอง')}${th('first', 'ยิงครั้งแรก')}${th('spend', 'ค่าใช้จ่าย')}${th('ads', 'จำนวนแอด')}</tr></thead><tbody>${
+    rows.map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td class="n">${dLabel(r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
   }</tbody><tfoot><tr><td>รวม</td>${br ? '' : '<td></td>'}<td class="n">${fmt(tot.msgs)}</td><td class="n">${baht(tot.msgs ? tot.spend / tot.msgs : null)}</td><td class="n">${fmt(tot.buys)}</td><td class="n">${baht(tot.buys ? tot.spend / tot.buys : null)}</td><td></td><td class="n">${baht(tot.spend)}</td><td></td></tr></tfoot>`
     : '<tbody><tr><td class="empty" style="border:0">ไม่มีคอนเทนต์ที่ยิงแอดในช่วงนี้</td></tr></tbody>';
-  $('#rNote').innerHTML = `ข้อมูลจาก <a href="${esc(safeUrl(R.sheet))}" target="_blank" rel="noopener">ชีตรายงานคอนเทนต์ Meta Ads รายวัน</a> มีข้อมูลตั้งแต่ ${dYear(R.min)} ถึง ${dYear(R.max)}${R.updated ? ' · ดึงล่าสุด: ' + esc(R.updated) : ''} · จำนวนซื้อคือยอดที่ Meta รายงาน ไม่ใช่ยอดจองจากมูลค่าการซื้อ`;
+  $('#rNote').textContent = `ข้อมูลจากผลแอดที่ระบบดึงจาก Meta มีตั้งแต่ ${dYear(R.min)} ถึง ${dYear(R.max)}${R.updated ? ' · ดึงล่าสุด ' + R.updated.replace('T', ' ').slice(0, 16) : ''} · จำนวนจองนับจากมูลค่าการซื้อ 1 บาท = 1 จอง · กดหัวคอลัมน์ตัวเลขเพื่อเรียงมากไปน้อย กดอีกครั้งเพื่อเรียงน้อยไปมาก`;
 }
 $('#rMonth').onchange = () => { const m = $('#rMonth').value; if (!m) return; $('#rFrom').value = m + '-01'; $('#rTo').value = lastDay(m); loadReport(); };
 $('#rFrom').onchange = $('#rTo').onchange = () => { if ($('#rFrom').value && $('#rTo').value && $('#rFrom').value > $('#rTo').value) $('#rTo').value = $('#rFrom').value; loadReport(); };
-$('#rBranch').onchange = $('#rSort').onchange = renderReport;
+$('#rBranch').onchange = renderReport;
+$('#rSort').onchange = () => { const v = $('#rSort').value; rSort = {k: v.slice(0, -1), dir: v.endsWith('+') ? 1 : -1}; renderReport(); };
+$('#rTbl').onclick = e => {
+  const h = e.target.closest('th[data-k]'); if (!h) return;
+  const k = h.dataset.k;
+  rSort = rSort.k === k ? {k, dir: -rSort.dir} : {k, dir: R_DIR[k]};
+  renderReport();
+};
 
 /* ---------------- start ---------------- */
 function renderAll() {
