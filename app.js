@@ -100,6 +100,8 @@ function chg(cur, prev, better = 'up') {
   const cls = better === 'none' ? '' : ((better === 'up') === (p >= 0) ? 'up' : 'dn');
   return `<small class="${cls}">${p >= 0 ? '+' : ''}${p.toFixed(0)}% จากเดือนก่อน</small>`;
 }
+const thumb = (c, cls = '') => { const u = safeUrl(c.thumb); const t = c.type === 'รีล' || c.type === 'วิดีโอ' ? '<span class="play" aria-hidden="true">▶</span>' : ''; return u ? `<a class="th ${cls}" href="${esc(safeUrl(c.url) || u)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">${t}</a>` : `<span class="th none ${cls}" aria-hidden="true">ไม่มีรูป</span>`; };
+addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.closest('.th')) { i.closest('.th').classList.add('none'); i.remove(); } }, true);
 const rowLink = c => `${safeUrl(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}`;
 
 /* ---------------- dashboard ---------------- */
@@ -146,9 +148,9 @@ function renderDash() {
   const per = {}; sr.filter(s => s.code).forEach(s => (per[s.code] = per[s.code] || []).push(s));
   const top = Object.entries(per).map(([code, rows]) => ({c: bc[code] || {code, title: '(ลบแล้ว)'}, ...agg(rows)})).sort((x, y) => y.bookings - x.bookings || x.spend - y.spend);
   const mx = Math.max(1, ...top.map(r => r.bookings));
-  $('#topBars').innerHTML = top.length ? top.slice(0, 8).map(r => `<div class="row"><span class="lab"><span class="code">${esc(r.c.code)}</span><br><small class="mute">${esc(pname(r.c.page_id))}</small></span><div class="trk"><div class="bl"><div class="b s" style="width:${r.bookings / mx * 60}%"></div><span class="num">${fmt(r.bookings)}</span> จอง · ${baht(r.cpb)}/จอง</div><div class="mute">${esc(r.c.title)}</div></div></div>`).join('') : '<div class="empty">ยังไม่มีแอดที่จับคู่กับคอนเทนต์ในเดือนนี้</div>';
+  $('#topBars').innerHTML = top.length ? top.slice(0, 8).map(r => `<div class="row"><span class="lab withth">${thumb(r.c, 'sm')}<span><span class="code">${esc(r.c.code)}</span><br><small class="mute">${esc(pname(r.c.page_id))}</small></span></span><div class="trk"><div class="bl"><div class="b s" style="width:${r.bookings / mx * 60}%"></div><span class="num">${fmt(r.bookings)}</span> จอง · ${baht(r.cpb)}/จอง</div><div class="mute">${esc(r.c.title)}</div></div></div>`).join('') : '<div class="empty">ยังไม่มีแอดที่จับคู่กับคอนเทนต์ในเดือนนี้</div>';
   $('#topTbl').innerHTML = top.length ? `<thead><tr><th>คอนเทนต์</th><th>สาขา</th><th>วันที่ลง</th><th class="n">ค่าแอด</th><th class="n">ทัก</th><th class="n">จอง</th><th class="n">ต้นทุน/ทัก</th><th class="n">ต้นทุน/จอง</th></tr></thead><tbody>${
-    top.map(r => `<tr><td><span class="code">${esc(r.c.code)}</span> ${rowLink(r.c)}</td><td>${esc(pname(r.c.page_id))}</td><td>${dLabel(r.c.date)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.msgs)}</td><td class="n"${r.bookings ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.bookings)}</td><td class="n">${baht(r.cpm)}</td><td class="n">${baht(r.cpb)}</td></tr>`).join('')}</tbody>`
+    top.map(r => `<tr><td style="min-width:260px"><div class="withth">${thumb(r.c, 'sm')}<div><span class="code">${esc(r.c.code)}</span> <span class="clamp2">${rowLink(r.c)}</span></div></div></td><td>${esc(pname(r.c.page_id))}</td><td>${dLabel(r.c.date)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.msgs)}</td><td class="n"${r.bookings ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.bookings)}</td><td class="n">${baht(r.cpm)}</td><td class="n">${baht(r.cpb)}</td></tr>`).join('')}</tbody>`
     : '<tbody><tr><td class="empty" style="border:0">ยังไม่มีผลแอดที่จับคู่กับคอนเทนต์ในเดือนนี้</td></tr></tbody>';
   $('#syncNote').textContent = D.lastSync ? `ดึงผลแอดจาก Meta ล่าสุด ${D.lastSync.replace('T', ' ')}${D.lastSyncNote ? ' · ปัญหา: ' + D.lastSyncNote : ''}` : 'ยังไม่เคยดึงผลแอดจาก Meta';
 }
@@ -257,7 +259,7 @@ function renderContent() {
   $('#cListTitle').textContent = selDay ? `คอนเทนต์วันที่ ${dLabel(selDay)} (${fmt(list.length)})` : `รายการคอนเทนต์ (${fmt(list.length)})`;
   $('#cDayClear').hidden = !selDay;
   $('#cList').innerHTML = list.length ? `<div class="clist">${
-    list.map(c => `<article class="citem">
+    list.map(c => `<article class="citem">${thumb(c)}
       <div class="cmeta"><span class="code">${esc(c.code)}</span><span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
       <div class="ctitle">${rowLink(c)}</div>
       <div class="cfoot"><span class="cact"><button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button></span></div>
@@ -297,7 +299,7 @@ function renderAds() {
     list.map(c => { const a = agg(tot[c.code] || []); const b = c.brief || {};
       const brief = c.pick ? `${esc(b.objective || '')}${b.budget ? ' · ฿' + fmt(b.budget) + '/วัน' : ''}${b.days ? ' · ' + fmt(b.days) + ' วัน' : ''}<br><small class="mute">${b.new_audience ? 'ให้ AI คิดกลุ่มใหม่' : esc(b.audience_name || 'ยังไม่เลือกกลุ่ม')}</small>` : '<span class="mute">–</span>';
       return `<tr><td><span class="code">${esc(c.code)}</span><br><small class="mute">${dLabel(c.date)}</small></td>
-      <td style="min-width:260px"><div class="clamp2">${rowLink(c)}</div><small class="mute">${esc(pname(c.page_id))}${c.product ? ' · ' + esc(c.product) : ''}</small>${c.note ? `<small class="clamp2">หมายเหตุ: ${esc(c.note)}</small>` : ''}</td>
+      <td style="min-width:300px"><div class="withth">${thumb(c, 'sm')}<div><div class="clamp2">${rowLink(c)}</div><small class="mute">${esc(pname(c.page_id))}${c.product ? ' · ' + esc(c.product) : ''}</small>${c.note ? `<small class="clamp2">หมายเหตุ: ${esc(c.note)}</small>` : ''}</div></div></td>
       <td>${brief}</td>
       <td>${c.post_id ? `<div class="idbox"><code>${esc(c.post_id)}</code><button class="sm" data-copy="${esc(c.post_id)}">คัดลอก</button></div>` : '<span class="tag wait">ยังไม่มี Post ID</span>'}</td>
       <td class="mono" style="font-size:13px">${esc(c.ad_ids.split(',').join(', ')) || '–'}</td><td>${stTag(c.status)}</td>

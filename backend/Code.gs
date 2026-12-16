@@ -43,7 +43,7 @@ const MSG_ACTION_TYPES = ['onsite_conversion.messaging_conversation_started_7d']
 const SH = {
   Pages:     ['page_id', 'page_name', 'short', 'ad_account_id', 'active'],
   Contents:  ['code', 'created_at', 'date', 'page_id', 'type', 'title', 'product', 'url', 'post_id', 'by', 'note',
-              'status', 'ad_ids', 'pick', 'brief', 'source', 'updated_at', 'updated_by'],
+              'status', 'ad_ids', 'pick', 'brief', 'source', 'updated_at', 'updated_by', 'thumb'],
   AdStats:   ['key', 'date', 'month', 'ad_account_id', 'page_id', 'ad_id', 'ad_name', 'story_id', 'code',
               'spend', 'msgs', 'bookings', 'source', 'updated_at'],
   Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
@@ -144,7 +144,7 @@ function contentOut_(r) {
     code: str_(r.code), created_at: str_(r.created_at), date: str_(r.date), page_id: str_(r.page_id), type: str_(r.type),
     title: str_(r.title), product: str_(r.product), url: str_(r.url), post_id: str_(r.post_id), by: str_(r.by), note: str_(r.note),
     status: str_(r.status) || 'รอยิงแอด', ad_ids: str_(r.ad_ids), pick: String(r.pick).toUpperCase() === 'TRUE', brief: brief,
-    source: str_(r.source), updated_at: str_(r.updated_at), updated_by: str_(r.updated_by)
+    source: str_(r.source), updated_at: str_(r.updated_at), updated_by: str_(r.updated_by), thumb: str_(r.thumb, 2000)
   };
 }
 // สร้างตัวจับคู่ แอด → รหัสคอนเทนต์ (จาก Ad ID ที่ผูกไว้ / Post ID ของแอด / รหัสในชื่อแอด)
@@ -535,7 +535,7 @@ function postType_(p) {
  * ดึงโพสต์ที่ลงตั้งแต่วันที่ since (yyyy-mm-dd) ของทุกเพจในแท็บ Pages เข้าแท็บ Contents (ข้ามโพสต์ที่มีอยู่แล้ว)
  * แล้วจับคู่ผลแอดในแท็บ AdStats กับรหัสคอนเทนต์ใหม่
  */
-function importPosts(since) {
+function importPosts(since, thumbsOnly) {
   since = /^\d{4}-\d{2}-\d{2}$/.test(str_(since)) ? str_(since) : fmtDate_(new Date()).slice(0, 8) + '01';
   const toks = tokens_();
   if (!toks.length) throw new Error('ยังไม่ได้ตั้งค่า META_TOKEN');
@@ -548,19 +548,29 @@ function importPosts(since) {
     if (!ptoken) { notes.push(pg.short + ': token เข้าเพจนี้ไม่ได้'); return; }
     try {
       graph_(pg.page_id + '/posts', {
-        since: since, limit: 100, fields: 'id,created_time,message,permalink_url,status_type,attachments{media_type}'
+        since: since, limit: 100, fields: 'id,created_time,message,permalink_url,status_type,full_picture,attachments{media_type}'
       }, ptoken).forEach(function (p) {
         const msg = str_(p.message, 2000), first = msg.split(/\n/).filter(function (l) { return l.trim(); })[0] || '';
         found.push({
           date: fmtDate_(new Date(p.created_time)), page_id: pg.page_id, type: postType_(p),
-          title: str_(first, 300) || '(ไม่มีข้อความ)', url: str_(p.permalink_url, 500), post_id: str_(p.id), note: str_(msg, 1000)
+          title: str_(first, 300) || '(ไม่มีข้อความ)', url: str_(p.permalink_url, 500), post_id: str_(p.id), note: str_(msg, 1000), thumb: str_(p.full_picture, 2000)
         });
       });
     } catch (e) { notes.push(pg.short + ': ' + e.message); }
   });
   const lock = LockService.getScriptLock(); lock.waitLock(60000);
   try {
-    const s = sheet_('Contents'), all = rows_('Contents');
+    const s = sheet_('Contents'), all = rows_('Contents'), H = SH.Contents;
+    const ti = H.indexOf('thumb') + 1;
+    if (str_(s.getRange(1, ti).getValue()) !== 'thumb') s.getRange(1, ti).setValue('thumb').setFontWeight('bold');
+    // อัปเดตรูปทัมเนลของโพสต์ที่มีอยู่แล้ว (ลิงก์รูปของ Facebook หมดอายุ ต้องดึงใหม่เป็นระยะ)
+    const th = {}; found.forEach(function (c) { if (c.thumb) th[c.post_id] = c.thumb; });
+    let thumbs = 0;
+    if (all.length) {
+      const col = all.map(function (x) { const t = th[str_(x.post_id)]; if (t && t !== str_(x.thumb, 2000)) { thumbs++; return [t]; } return [x.thumb || '']; });
+      if (thumbs) s.getRange(2, ti, all.length, 1).setValues(col);
+    }
+    if (thumbsOnly) { log_('ตั้งเวลา', 'อัปเดตรูปทัมเนล', { since: since, found: found.length, updated: thumbs }); return { since: since, found: found.length, thumbs: thumbs, notes: notes }; }
     const have = {}; all.forEach(function (x) { if (x.post_id) have[str_(x.post_id)] = 1; });
     const codes = all.map(function (x) { return x.code; }), out = [];
     found.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (c) {
@@ -575,7 +585,7 @@ function importPosts(since) {
     if (out.length) s.getRange(s.getLastRow() + 1, 1, out.length, SH.Contents.length).setValues(out);
     const linked = relinkStats_();
     log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'ดึงโพสต์จากเพจ', { since: since, found: found.length, added: out.length, linked: linked, notes: notes.length });
-    return { since: since, found: found.length, added: out.length, linked: linked, notes: notes };
+    return { since: since, found: found.length, added: out.length, thumbs: thumbs, linked: linked, notes: notes };
   } finally { lock.releaseLock(); }
 }
 /** ใส่รหัสคอนเทนต์ให้แถวผลแอดที่ยังไม่มีรหัส (หลังเพิ่มคอนเทนต์ใหม่) */
@@ -596,8 +606,14 @@ function relinkStats_() {
 }
 /** เรียกเองจากตัวแก้ไข: ดึงโพสต์เดือนนี้ทุกเพจ */
 function importPostsThisMonth() { return importPosts(); }
+/** เรียกเองจากตัวแก้ไข หรือทุกคืน: ดึงรูปทัมเนลใหม่ของโพสต์ 45 วันล่าสุด (ไม่เพิ่มคอนเทนต์ใหม่) */
+function refreshThumbs() { return importPosts(fmtDate_(new Date(Date.now() - 45 * 86400000)), true); }
 
-function nightlySync() { syncMeta(3); try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {} }
+function nightlySync() {
+  syncMeta(3);
+  try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {}
+  try { refreshThumbs(); } catch (e) {}
+}
 function backfill90() { syncMeta(90); }
 /** เรียกเองจากตัวแก้ไข: ดึงผลแอดตั้งแต่วันที่ 1 ของเดือนนี้ */
 function syncThisMonth() { syncMeta(+fmtDate_(new Date()).slice(8, 10)); }
