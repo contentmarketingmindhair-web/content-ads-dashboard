@@ -846,17 +846,25 @@ function fillPosts_(ids, max) {
         headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true } });
     });
   });
-  for (let i = 0; i < reqs.length; i += 40) {
-    const part = reqs.slice(i, i + 40);
-    UrlFetchApp.fetchAll(part.map(function (x) { return x.req; })).forEach(function (res, j) {
+  // ยิงทีละ 10 คำขอ เว้น 1 วินาที (Apps Script จำกัดความถี่ UrlFetch) และหยุดเมื่อใช้เวลาเกิน ~4 นาที ที่เหลือทำรอบหน้า
+  const t0 = Date.now();
+  for (let i = 0; i < reqs.length && Date.now() - t0 < 240000; i += 10) {
+    const part = reqs.slice(i, i + 10);
+    let res = null;
+    for (let tries = 0; tries < 3 && !res; tries++) {
+      try { res = UrlFetchApp.fetchAll(part.map(function (x) { return x.req; })); } catch (e) { Utilities.sleep(3000 * (tries + 1)); }
+    }
+    if (!res) break;
+    res.forEach(function (rs, j) {
       const x = part[j];
       let b = {};
-      try { b = JSON.parse(res.getContentText() || '{}'); } catch (e) {}
+      try { b = JSON.parse(rs.getContentText() || '{}'); } catch (e) {}
       if (b.error || !b.created_time) { map[x.id] = { story_id: x.id, page_id: x.pid, created: '', title: '', picture: '', url: '', status: 'error', updated_at: now_() }; return; }
       const first = str_(b.message, 2000).split(/\n/).filter(function (l) { return l.trim(); })[0] || '';
       map[x.id] = { story_id: x.id, page_id: x.pid, created: fmtDate_(new Date(b.created_time)), title: str_(first, 300), picture: str_(b.full_picture, 2000),
         url: str_(b.permalink_url, 500), status: 'ok', updated_at: now_() };
     });
+    Utilities.sleep(1000);
   }
   const s = postsSheet_(), rows = Object.keys(map).map(function (k) { return toRow_('Posts', map[k]); });
   if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, SH.Posts.length).clearContent();
