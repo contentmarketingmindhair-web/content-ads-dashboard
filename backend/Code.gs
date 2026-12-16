@@ -471,7 +471,82 @@ function syncMeta(days) {
     return { rows: list.length, added: res.added, changed: res.changed, notes: notes };
   } finally { lock.releaseLock(); }
 }
-function nightlySync() { syncMeta(3); }
+// ---------------- ดึงโพสต์ย้อนหลังจากเพจเข้าแท็บ Contents ----------------
+const POST_TYPE_ = { added_photos: 'รูปภาพ', added_video: 'วิดีโอ', shared_story: 'อื่นๆ', mobile_status_update: 'อื่นๆ' };
+function postType_(p) {
+  const u = String(p.permalink_url || '');
+  if (/\/reel\//.test(u)) return 'รีล';
+  if (/\/videos\//.test(u) || p.status_type === 'added_video') return 'วิดีโอ';
+  if (p.attachments && p.attachments.data && p.attachments.data[0] && p.attachments.data[0].media_type === 'album') return 'อัลบั้ม';
+  return POST_TYPE_[p.status_type] || 'รูปภาพ';
+}
+/**
+ * ดึงโพสต์ที่ลงตั้งแต่วันที่ since (yyyy-mm-dd) ของทุกเพจในแท็บ Pages เข้าแท็บ Contents (ข้ามโพสต์ที่มีอยู่แล้ว)
+ * แล้วจับคู่ผลแอดในแท็บ AdStats กับรหัสคอนเทนต์ใหม่
+ */
+function importPosts(since) {
+  since = /^\d{4}-\d{2}-\d{2}$/.test(str_(since)) ? str_(since) : fmtDate_(new Date()).slice(0, 8) + '01';
+  const toks = tokens_();
+  if (!toks.length) throw new Error('ยังไม่ได้ตั้งค่า META_TOKEN');
+  const notes = [], found = [];
+  pages_().forEach(function (pg) {
+    let ptoken = null;
+    for (let t = 0; t < toks.length && !ptoken; t++) {
+      try { ptoken = graph_(pg.page_id, { fields: 'access_token' }, toks[t]).access_token || null; } catch (e) {}
+    }
+    if (!ptoken) { notes.push(pg.short + ': token เข้าเพจนี้ไม่ได้'); return; }
+    try {
+      graph_(pg.page_id + '/posts', {
+        since: since, limit: 100, fields: 'id,created_time,message,permalink_url,status_type,attachments{media_type}'
+      }, ptoken).forEach(function (p) {
+        const msg = str_(p.message, 2000), first = msg.split(/\n/).filter(function (l) { return l.trim(); })[0] || '';
+        found.push({
+          date: fmtDate_(new Date(p.created_time)), page_id: pg.page_id, type: postType_(p),
+          title: str_(first, 300) || '(ไม่มีข้อความ)', url: str_(p.permalink_url, 500), post_id: str_(p.id), note: str_(msg, 1000)
+        });
+      });
+    } catch (e) { notes.push(pg.short + ': ' + e.message); }
+  });
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  try {
+    const s = sheet_('Contents'), all = rows_('Contents');
+    const have = {}; all.forEach(function (x) { if (x.post_id) have[str_(x.post_id)] = 1; });
+    const codes = all.map(function (x) { return x.code; }), out = [];
+    found.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (c) {
+      if (have[c.post_id]) return;
+      have[c.post_id] = 1;
+      const code = nextCode_(c.date, codes); codes.push(code);
+      out.push(toRow_('Contents', Object.assign({}, c, {
+        code: code, created_at: now_(), product: '', by: 'ดึงจากเพจ', status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '',
+        source: 'import', updated_at: now_(), updated_by: 'ดึงจากเพจ'
+      })));
+    });
+    if (out.length) s.getRange(s.getLastRow() + 1, 1, out.length, SH.Contents.length).setValues(out);
+    const linked = relinkStats_();
+    log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'ดึงโพสต์จากเพจ', { since: since, found: found.length, added: out.length, linked: linked, notes: notes.length });
+    return { since: since, found: found.length, added: out.length, linked: linked, notes: notes };
+  } finally { lock.releaseLock(); }
+}
+/** ใส่รหัสคอนเทนต์ให้แถวผลแอดที่ยังไม่มีรหัส (หลังเพิ่มคอนเทนต์ใหม่) */
+function relinkStats_() {
+  const s = sheet_('AdStats'), h = SH.AdStats, n = s.getLastRow() - 1;
+  if (n < 1) return 0;
+  const match = matcher_(rows_('Contents').map(contentOut_));
+  const ci = h.indexOf('code'), data = s.getRange(2, 1, n, h.length).getValues();
+  let changed = 0;
+  const col = data.map(function (r) {
+    if (str_(r[ci])) return [r[ci]];
+    const code = match(str_(r[h.indexOf('ad_id')]), str_(r[h.indexOf('ad_name')]), str_(r[h.indexOf('story_id')]));
+    if (code) changed++;
+    return [code];
+  });
+  if (changed) s.getRange(2, ci + 1, n, 1).setValues(col);
+  return changed;
+}
+/** เรียกเองจากตัวแก้ไข: ดึงโพสต์เดือนนี้ทุกเพจ */
+function importPostsThisMonth() { return importPosts(); }
+
+function nightlySync() { syncMeta(3); try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {} }
 function backfill90() { syncMeta(90); }
 /** เรียกใช้ 1 ครั้ง: ตั้งให้ดึงผลแอดทุกคืนตอนตี 4 */
 function installNightlySync() {
@@ -491,7 +566,8 @@ const API_ = {
                       return updateAd(code, patch); } },
   saveManualStat: { teams: ['ads'], fn: saveManualStat },
   importStats:    { teams: ['ads'], fn: importStats },
-  syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } }
+  syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
+  importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } }
 };
 // ช่องสำหรับ AI (Codex / Claude Code) ใช้ AI_KEY แทน PIN
 const AI_API_ = {
