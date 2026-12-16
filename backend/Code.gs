@@ -1,9 +1,9 @@
 /**
  * MINDHAIR – แดชบอร์ดคอนเทนต์ & ยิงแอด : ระบบหลังบ้าน (Google Apps Script)
- * ผูกกับ Google Sheet "Content Ads Dashboard"
+ * ผูกกับ Google Sheet "WebMarketing"
  *
  * ติดตั้ง (ครั้งเดียว) ดูขั้นตอนเต็มใน README.md
- * 1) สร้าง Google Sheet ใหม่ชื่อ "Content Ads Dashboard" > ส่วนขยาย > Apps Script > วางไฟล์นี้แทน Code.gs
+ * 1) สร้าง Google Sheet ใหม่ชื่อ "WebMarketing" > ส่วนขยาย > Apps Script > วางไฟล์นี้แทน Code.gs
  * 2) ตั้งค่าโปรเจกต์ (รูปเฟือง) > เขตเวลา = (GMT+07:00) Bangkok
  * 3) เลือกฟังก์ชัน setup > เรียกใช้ > อนุญาตสิทธิ์  (สร้างแท็บ + ใส่ 12 เพจ + สร้าง AI Key)
  * 4) แท็บ PIN: ใส่ PIN ของแต่ละคน (ห้ามซ้ำ)
