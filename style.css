@@ -181,3 +181,26 @@ dialog h3{margin:0;font-size:19px}
 @media(max-width:700px){.citem{grid-template-columns:auto minmax(0,1fr)}.citem>.cfoot{grid-column:1/-1;grid-row:auto}}
 .withth{display:flex;gap:10px;align-items:flex-start}
 .row{grid-template-columns:minmax(0,12em) minmax(0,1fr)}
+
+/* โพสต์ใหม่จากเว็บ */
+.seg.wide{display:flex;align-self:stretch}
+.seg.wide button{flex:1}
+.cform .fnew{display:grid;gap:10px}
+.cform:not(.newmode) .fnew{display:none}
+.cform.newmode .logonly{display:none}
+.cform.editing #fMode{display:none}
+.fprev{display:flex;flex-wrap:wrap;gap:8px}
+.fprev:empty{display:none}
+.fprev figure{margin:0;width:84px;display:grid;gap:2px;font-size:11px;color:var(--mute)}
+.fprev img,.fprev video{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:var(--soft)}
+.fprev figcaption{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+fieldset.pick{border:1px solid var(--line);border-radius:12px;padding:8px 12px 12px;margin:0;display:grid;gap:8px;min-width:0}
+fieldset.pick legend{font-size:13px;color:var(--mute);font-weight:500;padding:0 4px}
+label.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink);font-weight:400;cursor:pointer;min-height:32px}
+label.chk input{width:18px;height:18px;min-height:0;margin:0;accent-color:var(--acc);flex:none}
+label.chk.all{font-weight:600}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:0 12px}
+.whenrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
+.whenrow input[type=datetime-local]{width:auto;flex:1 1 200px}
+.pres{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:14px}
+.pres li.bad{color:light-dark(#b3261e,#ff8a80)}
