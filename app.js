@@ -557,6 +557,12 @@ async function loadReport(force) {
   } catch (err) { $('#rSub').textContent = 'โหลดไม่สำเร็จ: ' + err.message; }
   rBusy = false;
 }
+// ข้อความบรรทัดแรกของโพสต์ (ไม่นับชื่อแอดที่ Meta ตั้งให้อัตโนมัติ หรือโพสต์ที่ไม่มีข้อความ)
+function sameKey(cid) {
+  const t = String((R.codes[cid] || {}).title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (t.length < 8 || /^โฆษณา|^\(ไม่มีข้อความ\)|^new .* ad\b/.test(t)) return '';
+  return 'T:' + t;
+}
 function renderReport() {
   if (!R) return;
   const ms = rMonths(), f = $('#rFrom').value, t = $('#rTo').value;
@@ -566,12 +572,18 @@ function renderReport() {
   fillSelect($('#rBranch'), brs.map(b => [b, b]));
   const br = $('#rBranch').value;
   // รวมต่อคอนเทนต์ (ทุกสาขา: คอนเทนต์เดียวกันที่ยิงหลายสาขารวมเป็นแถวเดียว)
+  // ดูรวมสาขาและติ๊ก "รวมโพสต์ที่เหมือนกัน": โพสต์คนละเพจ/คนละครั้งที่ข้อความบรรทัดแรกตรงกันนับเป็นคอนเทนต์เดียว
+  $('#rSameL').hidden = !!br;
+  const same = !br && $('#rSame').checked;
   const per = {};
   for (const r of R.rows) {
     if (br && r.branch !== br) continue;
-    const a = per[r.cid] || (per[r.cid] = {cid: r.cid, br: new Set(), spend: 0, msgs: 0, buys: 0, ads: 0, first: r.first, last: r.last, posted: r.posted || ''});
-    a.br.add(r.branch); a.spend += r.spend; a.msgs += r.msgs; a.buys += r.buys; a.ads += r.ads;
+    const k = (same && sameKey(r.cid)) || r.cid;
+    const a = per[k] || (per[k] = {cid: r.cid, cids: new Set(), br: new Set(), spend: 0, msgs: 0, buys: 0, ads: 0, first: r.first, last: r.last, posted: r.posted || ''});
+    a.cids.add(r.cid); a.br.add(r.branch); a.spend += r.spend; a.msgs += r.msgs; a.buys += r.buys; a.ads += r.ads;
     if (r.first < a.first) a.first = r.first; if (r.last > a.last) a.last = r.last;
+    if (r.posted && (!a.posted || r.posted < a.posted)) a.posted = r.posted;
+    if (!R.imgs[a.cid] && R.imgs[r.cid]) a.cid = r.cid;  // ใช้โพสต์ที่มีรูปเป็นตัวแทน
   }
   const rows = Object.values(per).filter(r => r.spend > 0 || r.msgs > 0 || r.buys > 0);
   rows.forEach(r => { r.cpm = r.msgs ? r.spend / r.msgs : null; r.cpb = r.buys ? r.spend / r.buys : null; });
@@ -592,7 +604,8 @@ function renderReport() {
     const c = R.codes[r.cid] || {}, post = r.cid.startsWith('POST:') ? r.cid.slice(5) : '';
     const url = safeUrl(c.url) || (post ? 'https://www.facebook.com/' + post : '');
     const name = c.code ? `<span class="code">${esc(c.code)}</span> <span class="clamp2">${esc(c.title)}</span>` : (c.title ? `<span class="clamp2">${esc(c.title)}</span>` : `<span class="mute">${esc(post ? 'โพสต์ ' + post.split('_')[1] : 'แอด ' + r.cid.replace(/^AD:/, ''))}</span>`);
-    return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}</div></div>`;
+    const n = r.cids ? r.cids.size : 1;
+    return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${n > 1 ? `<div class="mute" style="font-size:12px">รวม ${n} โพสต์ที่หน้าตาเหมือนกัน</div>` : ''}</div></div>`;
   };
   $('#rTbl').innerHTML = rows.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}${th('msgs', 'จำนวนทัก')}${th('cpm', 'งบ/ทัก')}${th('buys', 'จำนวนจอง')}${th('cpb', 'งบ/จอง')}${rFresh ? th('posted', 'วันที่โพสต์') : th('first', 'ยิงครั้งแรก')}${th('spend', 'ค่าใช้จ่าย')}${th('ads', 'จำนวนแอด')}</tr></thead><tbody>${
     rows.map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td class="n">${dLabel(rFresh ? r.posted : r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
@@ -604,7 +617,7 @@ function renderReport() {
 }
 $('#rMonth').onchange = () => { const m = $('#rMonth').value; if (!m) return; $('#rFrom').value = m + '-01'; $('#rTo').value = lastDay(m); loadReport(); };
 $('#rFrom').onchange = $('#rTo').onchange = () => { if ($('#rFrom').value && $('#rTo').value && $('#rFrom').value > $('#rTo').value) $('#rTo').value = $('#rFrom').value; loadReport(); };
-$('#rBranch').onchange = renderReport;
+$('#rBranch').onchange = $('#rSame').onchange = renderReport;
 $('#rSort').onchange = () => { const v = $('#rSort').value; rSort = {k: v.slice(0, -1), dir: v.endsWith('+') ? 1 : -1}; renderReport(); };
 $('#rTbl').onclick = e => {
   const h = e.target.closest('th[data-k]'); if (!h) return;
