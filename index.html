@@ -16,6 +16,7 @@
     <a href="#content" data-v="content" data-teams="admin content">บันทึกคอนเทนต์</a>
     <a href="#ads" data-v="ads" data-teams="admin ads content">ทีมยิงแอด</a>
     <a href="#report" data-v="report">ผลแอดรายคอนเทนต์</a>
+    <a href="#fresh" data-v="fresh">คอนเทนต์ใหม่</a>
     <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
   </nav>
   <span id="who"></span>
@@ -154,8 +155,8 @@
 <section id="v-report" hidden>
   <div class="bar card tools">
     <label style="flex:1 1 160px">เดือน<select id="rMonth"><option value="">กำหนดช่วงเอง</option></select></label>
-    <label style="flex:1 1 140px">ตั้งแต่<input type="date" id="rFrom"></label>
-    <label style="flex:1 1 140px">ถึง<input type="date" id="rTo"></label>
+    <label style="flex:1 1 140px" id="rFromL">ตั้งแต่<input type="date" id="rFrom"></label>
+    <label style="flex:1 1 140px" id="rToL">ถึง<input type="date" id="rTo"></label>
     <label style="flex:1 1 150px">สาขา<select id="rBranch"><option value="">ทุกสาขา</option></select></label>
     <label style="flex:1 1 170px">เรียงตาม<select id="rSort">
       <option value="spend-">ค่าใช้จ่าย มาก → น้อย</option><option value="spend+">ค่าใช้จ่าย น้อย → มาก</option><option value="msgs-">จำนวนทัก มาก → น้อย</option><option value="msgs+">จำนวนทัก น้อย → มาก</option><option value="cpm+">งบ/ทัก ถูก → แพง</option><option value="cpm-">งบ/ทัก แพง → ถูก</option><option value="buys-">จำนวนจอง มาก → น้อย</option><option value="buys+">จำนวนจอง น้อย → มาก</option><option value="cpb+">งบ/จอง ถูก → แพง</option><option value="cpb-">งบ/จอง แพง → ถูก</option><option value="first-">ยิงครั้งแรก ล่าสุดก่อน</option><option value="first+">ยิงครั้งแรก เก่าสุดก่อน</option><option value="ads-">จำนวนแอด มาก → น้อย</option><option value="ads+">จำนวนแอด น้อย → มาก</option>
