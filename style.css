@@ -209,3 +209,5 @@ label.chk.all{font-weight:600}
 .whenrow input[type=datetime-local]{width:auto;flex:1 1 200px}
 .pres{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:14px}
 .pres li.bad{color:light-dark(#b3261e,#ff8a80)}
+
+.cmore{grid-column:1/-1;font-size:14px}.cmore summary{cursor:pointer;color:var(--mute)}.cmore .crow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.cmore .crow .cact{margin-inline-start:auto;display:flex;gap:6px}
