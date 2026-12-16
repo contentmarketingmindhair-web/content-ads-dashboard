@@ -168,28 +168,124 @@ $('#fUrl').addEventListener('input', () => {
   const id = extractPostId($('#fUrl').value, $('#fPage').value);
   if (id && !$('#fPostId').value) { $('#fPostId').value = id; $('#fPostHint').textContent = 'ดึง Post ID จากลิงก์ให้แล้ว ตรวจสอบก่อนบันทึก (ลิงก์ที่เป็น pfbid ดึงไม่ได้ ให้คัดลอก ID เอง)'; }
 });
+let fMode = store.get('cad_fmode') || 'new';
+function setMode(m) {
+  fMode = m; store.set('cad_fmode', m);
+  $('#cForm').classList.toggle('newmode', m === 'new' && !editCode);
+  document.querySelectorAll('[data-fm]').forEach(b => { const on = b.dataset.fm === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#cSave').textContent = editCode ? 'บันทึกการแก้ไข' : (m === 'new' ? 'อัปโหลดและโพสต์' : 'บันทึกคอนเทนต์');
+}
+document.querySelectorAll('[data-fm]').forEach(b => b.onclick = () => { setMode(b.dataset.fm); $('#cMsg').textContent = ''; });
 function resetForm() {
   const page = $('#fPage').value;
   $('#cForm').reset(); $('#fDate').value = today(); editCode = null; if (page) $('#fPage').value = page;
-  $('#cFormTitle').textContent = 'เพิ่มคอนเทนต์ใหม่'; $('#cSave').textContent = 'บันทึกคอนเทนต์';
+  $('#cForm').classList.remove('editing'); $('#cFormTitle').textContent = 'เพิ่มคอนเทนต์ใหม่';
   $('#fPostHint').textContent = 'วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้';
+  $('#fPrev').innerHTML = ''; $('#fAt').hidden = true; $('#cRes').hidden = true; $('#cRes').innerHTML = '';
+  syncAll(); setMode(fMode);
 }
-$('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); $('#fTitle').focus(); };
-$('#cCancel').onclick = () => { $('#cDlg').close(); };
+$('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); (fMode === 'new' ? $('#fFiles') : $('#fTitle')).focus(); };
+$('#cCancel').onclick = () => { if (!busy) $('#cDlg').close(); };
+$('#cDlg').addEventListener('cancel', e => { if (busy) e.preventDefault(); });
+
+/* เลือกเพจ */
+function renderPagePick() {
+  const box = $('#fPages'), on = new Set([...box.querySelectorAll('input:checked')].map(i => i.value));
+  box.innerHTML = D.pages.map(p => `<label class="chk"><input type="checkbox" value="${esc(p.page_id)}"${on.has(p.page_id) ? ' checked' : ''}> ${esc(p.short)}</label>`).join('');
+  syncAll();
+}
+function syncAll() {
+  const all = [...$('#fPages').querySelectorAll('input')], n = all.filter(i => i.checked).length;
+  $('#fAll').checked = all.length > 0 && n === all.length; $('#fAll').indeterminate = n > 0 && n < all.length;
+}
+$('#fAll').onchange = () => { $('#fPages').querySelectorAll('input').forEach(i => i.checked = $('#fAll').checked); };
+$('#fPages').addEventListener('change', syncAll);
+document.querySelectorAll('[name=fWhen]').forEach(r => r.onchange = () => {
+  const later = $('[name=fWhen]:checked').value === 'later'; $('#fAt').hidden = !later;
+  if (later && !$('#fAt').value) { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); $('#fAt').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; }
+});
+
+/* ไฟล์ */
+$('#fFiles').onchange = () => {
+  const fs = [...$('#fFiles').files];
+  $('#fPrev').innerHTML = ''; 
+  for (const f of fs.slice(0, 10)) {
+    const fig = document.createElement('figure'), u = URL.createObjectURL(f);
+    const m = f.type.startsWith('video/') ? Object.assign(document.createElement('video'), {src: u, muted: true}) : Object.assign(document.createElement('img'), {src: u, alt: ''});
+    const cap = document.createElement('figcaption'); cap.textContent = f.name;
+    fig.append(m, cap); $('#fPrev').append(fig);
+  }
+  const vids = fs.filter(f => f.type.startsWith('video/')).length;
+  if (vids) { if ($('#fType').value !== 'รีล') $('#fType').value = 'วิดีโอ'; }
+  else if (fs.length) $('#fType').value = fs.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
+};
+const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+function putFile(url, file, onPct) {
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url);
+    x.upload.onprogress = e => e.lengthComputable && onPct(e.loaded / e.total);
+    x.onload = () => { if (x.status >= 200 && x.status < 300) { try { ok(JSON.parse(x.responseText).id || ''); } catch { ok(''); } } else bad(new Error('อัปโหลดไม่สำเร็จ (' + x.status + ')')); };
+    x.onerror = () => ok('');   // อ่านคำตอบไม่ได้ (CORS) ให้หลังบ้านเช็กแทน
+    x.send(file);
+  });
+}
+let busy = false;
+async function publishNew() {
+  const files = [...$('#fFiles').files], pages = [...$('#fPages').querySelectorAll('input:checked')].map(i => i.value);
+  const vids = files.filter(f => f.type.startsWith('video/'));
+  if (!files.length) throw new Error('กรุณาแนบไฟล์รูปหรือวิดีโอ');
+  if (vids.length && files.length > 1) throw new Error('วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป');
+  if (files.length > 10) throw new Error('รูปได้สูงสุด 10 รูป');
+  if (files.some(f => f.size > 1024 ** 3)) throw new Error('ไฟล์ต้องไม่เกิน 1 GB');
+  if (!pages.length) throw new Error('กรุณาติ๊กเลือกเพจอย่างน้อย 1 เพจ');
+  const caption = $('#fCaption').value.trim();
+  let at = 0;
+  if ($('[name=fWhen]:checked').value === 'later') {
+    at = Math.floor(new Date($('#fAt').value).getTime() / 1000);
+    if (!at || at < Date.now() / 1000 + 15 * 60) throw new Error('ตั้งเวลาได้ตั้งแต่ 15 นาทีข้างหน้า');
+    if (at > Date.now() / 1000 + 29 * 86400) throw new Error('ตั้งเวลาได้ไม่เกิน 29 วัน');
+  }
+  const up = [];
+  for (const [i, f] of files.entries()) {
+    const tag = files.length > 1 ? `ไฟล์ ${i + 1}/${files.length} ` : '';
+    $('#cMsg').textContent = `กำลังอัปโหลด ${tag}(${mb(f.size)})…`;
+    const {upload_url} = await api('startUpload', {name: f.name, mime: f.type, size: f.size});
+    let id = await putFile(upload_url, f, p => { $('#cMsg').textContent = `กำลังอัปโหลด ${tag}${Math.round(p * 100)}%`; });
+    if (!id) id = (await api('finishUpload', upload_url, f.size)).id;
+    up.push({id, mime: f.type});
+  }
+  $('#cMsg').textContent = `กำลังโพสต์ลง ${pages.length} เพจ… (อาจใช้เวลา 1–3 นาที อย่าปิดหน้านี้)`;
+  const res = await api('publishContent', {pages, files: up, type: $('#fType').value, caption, title: $('#fTitle').value.trim(),
+    product: $('#fProduct').value.trim(), note: $('#fNote').value.trim(), at});
+  for (const r of res) if (r.ok && r.content) D.contents.push(r.content);
+  const okN = res.filter(r => r.ok).length, bad = res.filter(r => !r.ok);
+  $('#cRes').innerHTML = res.map(r => `<li class="${r.ok ? '' : 'bad'}">${r.ok ? '✓' : '✗'} ${esc(pname(r.page_id))} ${r.ok ? '<span class="code">' + esc(r.code) + '</span>' : '· ' + esc(r.error)}</li>`).join('');
+  $('#cRes').hidden = false;
+  const verb = at ? 'ตั้งเวลาโพสต์' : 'โพสต์';
+  const msg = bad.length ? `${verb}สำเร็จ ${okN} เพจ ไม่สำเร็จ ${bad.length} เพจ` : `${verb}ลง ${okN} เพจแล้ว`;
+  $('#cMsg').textContent = msg; toast(msg); renderAll();
+  if (!bad.length) { $('#fFiles').value = ''; $('#fPrev').innerHTML = ''; }
+}
 $('#cForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const o = {date: $('#fDate').value, type: $('#fType').value, page_id: $('#fPage').value, title: $('#fTitle').value.trim(), product: $('#fProduct').value.trim(),
-    url: $('#fUrl').value.trim(), post_id: $('#fPostId').value.trim(), note: $('#fNote').value.trim()};
-  if (editCode) o.code = editCode;
-  $('#cSave').disabled = true; $('#cMsg').textContent = 'กำลังบันทึก…';
+  e.preventDefault(); if (busy) return;
+  busy = true; $('#cSave').disabled = true; $('#cRes').hidden = true;
   try {
-    const c = await api('saveContent', o);
-    const i = D.contents.findIndex(x => x.code === c.code);
-    if (i >= 0) D.contents[i] = c; else D.contents.push(c);
-    const msg = c.duplicate ? `Post ID นี้บันทึกไว้แล้วเป็น ${c.code}` : (editCode ? 'แก้ไขแล้ว ' : 'บันทึกแล้ว รหัส ') + c.code;
-    resetForm(); $('#cMsg').textContent = msg; if (!c.duplicate) $('#cDlg').close(); toast(msg); renderAll();
-  } catch (err) { $('#cMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; }
-  $('#cSave').disabled = false;
+    if (fMode === 'new' && !editCode) await publishNew();
+    else {
+      const o = {date: $('#fDate').value, type: $('#fType').value, page_id: $('#fPage').value, title: $('#fTitle').value.trim(), product: $('#fProduct').value.trim(),
+        url: $('#fUrl').value.trim(), post_id: $('#fPostId').value.trim(), note: $('#fNote').value.trim()};
+      if (!o.title) throw new Error('กรุณาใส่หัวข้อคอนเทนต์');
+      if (editCode) o.code = editCode;
+      $('#cMsg').textContent = 'กำลังบันทึก…';
+      const c = await api('saveContent', o);
+      const i = D.contents.findIndex(x => x.code === c.code);
+      if (i >= 0) D.contents[i] = c; else D.contents.push(c);
+      const msg = c.duplicate ? `Post ID นี้บันทึกไว้แล้วเป็น ${c.code}` : (editCode ? 'แก้ไขแล้ว ' : 'บันทึกแล้ว รหัส ') + c.code;
+      resetForm(); $('#cMsg').textContent = msg; if (!c.duplicate) $('#cDlg').close(); toast(msg); renderAll();
+    }
+  } catch (err) { $('#cMsg').textContent = 'ไม่สำเร็จ: ' + err.message; }
+  busy = false; $('#cSave').disabled = false;
 });
 function toast(t) {
   let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
@@ -243,6 +339,7 @@ $('#cCal').addEventListener('click', e => {
 
 function renderContent() {
   fillSelect($('#fPage'), D.pages.map(p => [p.page_id, p.short]));
+  renderPagePick();
   fillSelect($('#cPage'), D.pages.map(p => [p.page_id, p.short]));
   fillSelect($('#prodList'), [...new Set(D.contents.map(c => c.product).filter(Boolean))].map(p => [p, '']));
   const mSel = $('#cMonth');
@@ -274,7 +371,8 @@ $('#cList').addEventListener('click', async e => {
     const c = D.contents.find(x => x.code === ed.dataset.edit); if (!c) return; editCode = c.code;
     $('#fDate').value = c.date; $('#fType').value = c.type || 'รูปภาพ'; $('#fPage').value = c.page_id; $('#fTitle').value = c.title;
     $('#fProduct').value = c.product; $('#fUrl').value = c.url; $('#fPostId').value = c.post_id; $('#fNote').value = c.note;
-    $('#cFormTitle').textContent = 'แก้ไข ' + c.code; $('#cSave').textContent = 'บันทึกการแก้ไข'; $('#cMsg').textContent = '';
+    $('#cForm').classList.add('editing'); setMode(fMode); $('#cRes').hidden = true;
+    $('#cFormTitle').textContent = 'แก้ไข ' + c.code; $('#cMsg').textContent = '';
     $('#cDlg').showModal(); $('#fTitle').focus();
   }
   if (dl) {

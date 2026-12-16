@@ -95,23 +95,44 @@
 <!-- content form dialog -->
 <dialog id="cDlg"><form class="cform" id="cForm" autocomplete="off">
   <h3 id="cFormTitle">เพิ่มคอนเทนต์ใหม่</h3>
+  <div class="seg wide" id="fMode" role="group" aria-label="วิธีเพิ่มคอนเทนต์">
+    <button type="button" data-fm="new">โพสต์ใหม่จากเว็บ</button><button type="button" data-fm="log">บันทึกโพสต์ที่ลงแล้ว</button>
+  </div>
+  <div id="fNew" class="fnew">
+    <label>ไฟล์รูปหรือวิดีโอ<input type="file" id="fFiles" accept="image/jpeg,image/png,image/webp,image/gif,video/*" multiple></label>
+    <span class="mute">รูปได้สูงสุด 10 รูป (หลายรูปจะเป็นอัลบั้ม) หรือวิดีโอ 1 ไฟล์ ไม่เกิน 1 GB</span>
+    <div id="fPrev" class="fprev"></div>
+    <label>ข้อความโพสต์ (แคปชัน)<textarea id="fCaption" rows="5" placeholder="ข้อความที่จะขึ้นในโพสต์"></textarea></label>
+    <fieldset class="pick"><legend>โพสต์ลงเพจ</legend>
+      <label class="chk all"><input type="checkbox" id="fAll"> เลือกทุกเพจ</label>
+      <div id="fPages" class="pgrid"></div>
+    </fieldset>
+    <fieldset class="pick"><legend>เวลาโพสต์</legend>
+      <div class="whenrow">
+        <label class="chk"><input type="radio" name="fWhen" value="now" checked> โพสต์ทันที</label>
+        <label class="chk"><input type="radio" name="fWhen" value="later"> ตั้งเวลา</label>
+        <input type="datetime-local" id="fAt" hidden aria-label="วันเวลาที่จะโพสต์">
+      </div>
+    </fieldset>
+  </div>
   <div class="two">
-    <label>วันที่ลงโพสต์<input type="date" id="fDate" required></label>
+    <label class="logonly">วันที่ลงโพสต์<input type="date" id="fDate" required></label>
     <label>ประเภท<select id="fType"><option>รูปภาพ</option><option>วิดีโอ</option><option>รีล</option><option>อัลบั้ม</option><option>ไลฟ์</option><option>อื่นๆ</option></select></label>
   </div>
-  <label>เพจ (สาขา)<select id="fPage" required></select></label>
-  <label>หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" required maxlength="300"></label>
+  <label class="logonly">เพจ (สาขา)<select id="fPage"></select></label>
+  <label>หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" maxlength="300" placeholder="ถ้าเว้นว่าง จะใช้บรรทัดแรกของแคปชัน"></label>
   <label>บริการ / สินค้า<input id="fProduct" list="prodList" placeholder="เช่น ทำสีผม ดัดผมชาย ทรีตเม้นต์"></label>
   <datalist id="prodList"></datalist>
-  <label>ลิงก์โพสต์<input id="fUrl" type="url" placeholder="https://www.facebook.com/..."></label>
-  <label>Post ID (ID สำหรับยิงแอด)<input id="fPostId" class="mono" inputmode="numeric" placeholder="เช่น 104344895392053_123456789012345"></label>
-  <span class="mute" id="fPostHint">วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้</span>
+  <label class="logonly">ลิงก์โพสต์<input id="fUrl" type="url" placeholder="https://www.facebook.com/..."></label>
+  <label class="logonly">Post ID (ID สำหรับยิงแอด)<input id="fPostId" class="mono" inputmode="numeric" placeholder="เช่น 104344895392053_123456789012345"></label>
+  <span class="mute logonly" id="fPostHint">วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้</span>
   <label>หมายเหตุถึงทีมยิงแอด<textarea id="fNote"></textarea></label>
   <div class="acts">
     <button type="button" id="cCancel">ปิด</button>
     <button class="pri" id="cSave">บันทึกคอนเทนต์</button>
   </div>
   <span class="mute" id="cMsg" role="status"></span>
+  <ul class="pres" id="cRes" hidden></ul>
 </form></dialog>
 
 <!-- ===== Ads team ===== -->

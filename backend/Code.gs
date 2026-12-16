@@ -43,7 +43,7 @@ const MSG_ACTION_TYPES = ['onsite_conversion.messaging_conversation_started_7d']
 const SH = {
   Pages:     ['page_id', 'page_name', 'short', 'ad_account_id', 'active'],
   Contents:  ['code', 'created_at', 'date', 'page_id', 'type', 'title', 'product', 'url', 'post_id', 'by', 'note',
-              'status', 'ad_ids', 'pick', 'brief', 'source', 'updated_at', 'updated_by', 'thumb'],
+              'status', 'ad_ids', 'pick', 'brief', 'source', 'updated_at', 'updated_by', 'thumb', 'media_id'],
   AdStats:   ['key', 'date', 'month', 'ad_account_id', 'page_id', 'ad_id', 'ad_name', 'story_id', 'code',
               'spend', 'msgs', 'bookings', 'source', 'updated_at'],
   Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
@@ -96,6 +96,11 @@ function rows_(name) {
     h.forEach(function (k, j) { o[k] = r[j] instanceof Date ? fmtDate_(r[j]) : r[j]; });
     return o;
   });
+}
+/** เติมหัวคอลัมน์ที่เพิ่มใหม่ (ถ้ายังไม่มี) */
+function ensureHeaders_(name) {
+  const s = sheet_(name), h = SH[name], cur = s.getRange(1, 1, 1, h.length).getValues()[0];
+  h.forEach(function (k, i) { if (str_(cur[i]) !== k) s.getRange(1, i + 1).setValue(k).setFontWeight('bold'); });
 }
 function toRow_(name, o) { return SH[name].map(function (k) { return o[k] === undefined || o[k] === null ? '' : o[k]; }); }
 function fmtDate_(d) { return Utilities.formatDate(d, 'Asia/Bangkok', 'yyyy-MM-dd'); }
@@ -548,12 +553,13 @@ function importPosts(since, thumbsOnly) {
     if (!ptoken) { notes.push(pg.short + ': token เข้าเพจนี้ไม่ได้'); return; }
     try {
       graph_(pg.page_id + '/posts', {
-        since: since, limit: 100, fields: 'id,created_time,message,permalink_url,status_type,full_picture,attachments{media_type}'
+        since: since, limit: 100, fields: 'id,created_time,message,permalink_url,status_type,full_picture,attachments{media_type,target}'
       }, ptoken).forEach(function (p) {
         const msg = str_(p.message, 2000), first = msg.split(/\n/).filter(function (l) { return l.trim(); })[0] || '';
         found.push({
           date: fmtDate_(new Date(p.created_time)), page_id: pg.page_id, type: postType_(p),
-          title: str_(first, 300) || '(ไม่มีข้อความ)', url: str_(p.permalink_url, 500), post_id: str_(p.id), note: str_(msg, 1000), thumb: str_(p.full_picture, 2000)
+          title: str_(first, 300) || '(ไม่มีข้อความ)', url: str_(p.permalink_url, 500), post_id: str_(p.id), note: str_(msg, 1000), thumb: str_(p.full_picture, 2000),
+          target: str_(p.attachments && p.attachments.data && p.attachments.data[0] && p.attachments.data[0].target && p.attachments.data[0].target.id)
         });
       });
     } catch (e) { notes.push(pg.short + ': ' + e.message); }
@@ -561,8 +567,8 @@ function importPosts(since, thumbsOnly) {
   const lock = LockService.getScriptLock(); lock.waitLock(60000);
   try {
     const s = sheet_('Contents'), all = rows_('Contents'), H = SH.Contents;
+    ensureHeaders_('Contents');
     const ti = H.indexOf('thumb') + 1;
-    if (str_(s.getRange(1, ti).getValue()) !== 'thumb') s.getRange(1, ti).setValue('thumb').setFontWeight('bold');
     // อัปเดตรูปทัมเนลของโพสต์ที่มีอยู่แล้ว (ลิงก์รูปของ Facebook หมดอายุ ต้องดึงใหม่เป็นระยะ)
     const th = {}; found.forEach(function (c) { if (c.thumb) th[c.post_id] = c.thumb; });
     let thumbs = 0;
@@ -572,13 +578,22 @@ function importPosts(since, thumbsOnly) {
     }
     if (thumbsOnly) { log_('ตั้งเวลา', 'อัปเดตรูปทัมเนล', { since: since, found: found.length, updated: thumbs }); return { since: since, found: found.length, thumbs: thumbs, notes: notes }; }
     const have = {}; all.forEach(function (x) { if (x.post_id) have[str_(x.post_id)] = 1; });
+    // คอนเทนต์ที่โพสต์จากเว็บเป็นวิดีโอ/รีล (ตอนโพสต์ยังไม่มี Post ID) จับคู่ด้วย ID ของวิดีโอ
+    const byMedia = {}; all.forEach(function (x) { if (x.media_id && !x.post_id) byMedia[str_(x.media_id)] = x; });
+    const pi = H.indexOf('post_id') + 1, ui = H.indexOf('url') + 1;
     const codes = all.map(function (x) { return x.code; }), out = [];
     found.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (c) {
+      const mr = c.target && byMedia[c.target];
+      if (mr && !have[c.post_id]) {
+        s.getRange(mr._row, pi).setValue(c.post_id); if (c.url) s.getRange(mr._row, ui).setValue(c.url);
+        if (c.thumb) s.getRange(mr._row, ti).setValue(c.thumb);
+        delete byMedia[c.target]; have[c.post_id] = 1; return;
+      }
       if (have[c.post_id]) return;
       have[c.post_id] = 1;
       const code = nextCode_(c.date, codes); codes.push(code);
       out.push(toRow_('Contents', Object.assign({}, c, {
-        code: code, created_at: now_(), product: '', by: 'ดึงจากเพจ', status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '',
+        code: code, created_at: now_(), product: '', by: 'ดึงจากเพจ', media_id: '', status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '',
         source: 'import', updated_at: now_(), updated_by: 'ดึงจากเพจ'
       })));
     });
@@ -613,6 +628,7 @@ function nightlySync() {
   syncMeta(3);
   try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {}
   try { refreshThumbs(); } catch (e) {}
+  try { closeOldUploads_(); } catch (e) {}
 }
 function backfill90() { syncMeta(90); }
 /** เรียกเองจากตัวแก้ไข: ดึงผลแอดตั้งแต่วันที่ 1 ของเดือนนี้ */
@@ -623,12 +639,180 @@ function installNightlySync() {
   ScriptApp.newTrigger('nightlySync').timeBased().atHour(4).everyDays(1).inTimezone('Asia/Bangkok').create();
 }
 
+// ---------------- โพสต์ใหม่จากเว็บ (อัปโหลดไฟล์ + โพสต์ลงหลายเพจ) ----------------
+// ไฟล์อัปโหลดจากเบราว์เซอร์ตรงไป Google Drive (โฟลเดอร์ "WebMarketing – ไฟล์คอนเทนต์") แล้วหลังบ้านโพสต์ลงเพจที่ติ๊ก
+// ต้องใช้ token ที่มีสิทธิ์ pages_manage_posts และบัญชีระบบต้องได้สิทธิ์ "เนื้อหา" ของเพจ
+const SITE_ORIGIN = 'https://contentmarketingmindhair-web.github.io';
+const MAX_PHOTOS = 10;
+function uploadFolder_() {
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('UPLOAD_FOLDER_ID');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const f = DriveApp.createFolder('WebMarketing – ไฟล์คอนเทนต์');
+  p.setProperty('UPLOAD_FOLDER_ID', f.getId());
+  return f;
+}
+/** เริ่มอัปโหลด: ได้ลิงก์ให้เบราว์เซอร์ส่งไฟล์ตรงไป Drive (ไม่ผ่าน Apps Script เพราะไฟล์วิดีโอใหญ่) */
+function startUpload(o) {
+  o = o || {};
+  const name = str_(o.name, 150).replace(/[\\/]/g, '_') || 'file', mime = str_(o.mime, 100), size = Math.floor(Number(o.size) || 0);
+  if (!/^(image|video)\//.test(mime)) throw new Error('รองรับเฉพาะไฟล์รูปภาพหรือวิดีโอ');
+  if (size <= 0 || size > 1024 * 1024 * 1024) throw new Error('ไฟล์ต้องไม่เกิน 1 GB');
+  const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
+    method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(size), Origin: SITE_ORIGIN },
+    payload: JSON.stringify({ name: now_().replace('T', ' ') + ' ' + name, parents: [uploadFolder_().getId()] })
+  });
+  const h = res.getHeaders(), loc = h.Location || h.location;
+  if (res.getResponseCode() !== 200 || !loc) throw new Error('เริ่มอัปโหลดไม่สำเร็จ: ' + res.getContentText().slice(0, 200));
+  return { upload_url: loc };
+}
+/** ถามผลอัปโหลดจาก Drive (ใช้เมื่อเบราว์เซอร์อ่านคำตอบของ Drive ไม่ได้) */
+function finishUpload(url, size) {
+  url = str_(url, 2000);
+  if (url.indexOf('https://www.googleapis.com/upload/drive/v3/files') !== 0) throw new Error('ลิงก์อัปโหลดไม่ถูกต้อง');
+  const res = UrlFetchApp.fetch(url, { method: 'put', muteHttpExceptions: true, headers: { 'Content-Range': 'bytes */' + Math.floor(Number(size) || 0) } });
+  const body = JSON.parse(res.getContentText() || '{}');
+  if (!body.id) throw new Error('อัปโหลดยังไม่เสร็จ ลองใหม่อีกครั้ง');
+  return { id: body.id };
+}
+function graphPost_(path, payload, token, host) {
+  const res = UrlFetchApp.fetch('https://' + (host || 'graph.facebook.com') + '/' + GRAPH_VERSION + '/' + path, {
+    method: 'post', payload: payload, headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true
+  });
+  const body = JSON.parse(res.getContentText() || '{}');
+  if (body.error) throw new Error(body.error.error_user_msg || body.error.message);
+  return body;
+}
+function pageToken_(pid) {
+  const toks = tokens_();
+  for (let t = 0; t < toks.length; t++) {
+    try { const k = graph_(pid, { fields: 'access_token' }, toks[t]).access_token; if (k) return k; } catch (e) {}
+  }
+  throw new Error('ระบบยังไม่มีสิทธิ์โพสต์ในเพจนี้');
+}
+function publicUrl_(file) {
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return 'https://drive.usercontent.google.com/download?id=' + file.getId() + '&export=download&confirm=t';
+}
+/** โพสต์ 1 เพจ คืน { post_id, media_id } */
+function postOne_(pid, kind, media, message, at) {
+  const token = pageToken_(pid), sched = at ? { published: 'false', scheduled_publish_time: String(at) } : {};
+  if (kind === 'รูปภาพ') {
+    const r = graphPost_(pid + '/photos', Object.assign({ source: media[0].blob(), message: message }, sched), token);
+    return { post_id: str_(r.post_id), media_id: str_(r.id) };
+  }
+  if (kind === 'อัลบั้ม') {
+    const ids = media.map(function (m) {
+      return graphPost_(pid + '/photos', { source: m.blob(), published: 'false', temporary: at ? 'true' : 'false' }, token).id;
+    });
+    const r = graphPost_(pid + '/feed', Object.assign({ message: message, attached_media: JSON.stringify(ids.map(function (i) { return { media_fbid: i }; })) }, sched), token);
+    return { post_id: str_(r.id), media_id: '' };
+  }
+  if (kind === 'รีล') {
+    const st = graphPost_(pid + '/video_reels', { upload_phase: 'start' }, token);
+    const up = UrlFetchApp.fetch(st.upload_url || ('https://rupload.facebook.com/video-upload/' + GRAPH_VERSION + '/' + st.video_id), {
+      method: 'post', muteHttpExceptions: true, headers: { Authorization: 'OAuth ' + token, file_url: media[0].url() }
+    });
+    const ub = JSON.parse(up.getContentText() || '{}');
+    if (!ub.success) throw new Error('อัปโหลดรีลไม่สำเร็จ: ' + up.getContentText().slice(0, 200));
+    graphPost_(pid + '/video_reels', Object.assign({ upload_phase: 'finish', video_id: st.video_id, description: message,
+      video_state: at ? 'SCHEDULED' : 'PUBLISHED' }, at ? { scheduled_publish_time: String(at) } : {}), token);
+    return { post_id: '', media_id: str_(st.video_id) };
+  }
+  const r = graphPost_(pid + '/videos', Object.assign({ file_url: media[0].url(), description: message }, sched), token, 'graph-video.facebook.com');
+  return { post_id: '', media_id: str_(r.id) };
+}
+/**
+ * โพสต์ใหม่ลงหลายเพจ  o = { pages:[page_id], files:[{id, mime}], type, caption, title, product, note, at (วินาที, 0 = ทันที) }
+ * คืน [{ page_id, ok, code, post_id, error }]
+ */
+function publishContent(o) {
+  o = o || {};
+  const all = pages_(), pages = (o.pages || []).map(String).filter(function (id, i, a) { return a.indexOf(id) === i; });
+  if (!pages.length) throw new Error('กรุณาติ๊กเลือกเพจอย่างน้อย 1 เพจ');
+  pages.forEach(function (id) { if (!all.some(function (p) { return p.page_id === id; })) throw new Error('ไม่พบเพจ ' + id + ' ในระบบ'); });
+  const folder = uploadFolder_().getId();
+  const files = (o.files || []).slice(0, MAX_PHOTOS).map(function (f) {
+    const file = DriveApp.getFileById(str_(f.id, 100));
+    let inFolder = false; const it = file.getParents(); while (it.hasNext()) if (it.next().getId() === folder) inFolder = true;
+    if (!inFolder) throw new Error('ไม่พบไฟล์ที่อัปโหลด');
+    return file;
+  });
+  if (!files.length) throw new Error('กรุณาแนบไฟล์รูปหรือวิดีโอ');
+  const vids = files.filter(function (f) { return /^video\//.test(f.getMimeType()); }).length;
+  if (vids && files.length > 1) throw new Error('วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป');
+  let kind = str_(o.type, 30);
+  if (vids) kind = kind === 'รีล' ? 'รีล' : 'วิดีโอ'; else kind = files.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
+  const at = Math.floor(Number(o.at) || 0), nowS = Math.floor(Date.now() / 1000);
+  if (at && (at < nowS + 11 * 60 || at > nowS + 29 * 86400)) throw new Error('ตั้งเวลาได้ตั้งแต่ 15 นาทีข้างหน้าถึง 29 วัน');
+  const message = str_(o.caption, 5000);
+  const title = str_(o.title, 300) || str_(message.split(/\n/).filter(function (l) { return l.trim(); })[0], 300) || '(ไม่มีข้อความ)';
+  let cacheUrl = '';
+  const media = files.map(function (f) {
+    let b = null;
+    return { blob: function () { return b || (b = f.getBlob()); }, url: function () { return cacheUrl || (cacheUrl = publicUrl_(f)); } };
+  });
+  const date = fmtDate_(at ? new Date(at * 1000) : new Date()), who = CURRENT_ ? CURRENT_.name : 'AI';
+  const results = pages.map(function (pid) {
+    try { return Object.assign({ page_id: pid, ok: true }, postOne_(pid, kind, media, message, at)); }
+    catch (e) { return { page_id: pid, ok: false, error: String(e && e.message || e) }; }
+  });
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    ensureHeaders_('Contents');
+    const s = sheet_('Contents'), codes = rows_('Contents').map(function (x) { return x.code; }), out = [];
+    const note = [str_(o.note, 700), at ? 'ตั้งเวลาโพสต์ ' + Utilities.formatDate(new Date(at * 1000), 'Asia/Bangkok', 'd/M HH:mm') + ' น.' : ''].filter(String).join(' · ');
+    results.forEach(function (r) {
+      if (!r.ok) return;
+      const code = nextCode_(date, codes); codes.push(code);
+      const row = {
+        code: code, created_at: now_(), date: date, page_id: r.page_id, type: kind, title: title, product: str_(o.product, 100),
+        url: r.post_id ? 'https://www.facebook.com/' + r.post_id : '', post_id: r.post_id, by: who, note: note,
+        status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '', source: 'web', updated_at: now_(), updated_by: who, thumb: '', media_id: r.media_id
+      };
+      out.push(toRow_('Contents', row)); r.code = code; r.content = contentOut_(row);
+    });
+    if (out.length) s.getRange(s.getLastRow() + 1, 1, out.length, SH.Contents.length).setValues(out);
+    log_(who, 'โพสต์จากเว็บ', { type: kind, at: at, pages: pages.length, ok: out.length, files: files.length });
+  } finally { lock.releaseLock(); }
+  return results;
+}
+/** ทุกคืน: ปิดลิงก์สาธารณะของไฟล์วิดีโอที่อัปโหลดเกิน 2 วัน (Facebook ดึงไฟล์ไปแล้ว) */
+function closeOldUploads_() {
+  const id = PropertiesService.getScriptProperties().getProperty('UPLOAD_FOLDER_ID');
+  if (!id) return;
+  const it = DriveApp.getFolderById(id).getFiles(), cut = Date.now() - 2 * 86400000;
+  while (it.hasNext()) {
+    const f = it.next();
+    if (f.getDateCreated().getTime() < cut && f.getSharingAccess() !== DriveApp.Access.PRIVATE) f.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+  }
+}
+/** เรียกเองจากตัวแก้ไข: ตรวจว่าระบบโพสต์ได้ทุกเพจหรือยัง (ดูผลใน "บันทึกการดำเนินการ") */
+function checkPublishAccess() {
+  uploadFolder_();
+  const tasks = {};
+  tokens_().forEach(function (t, i) {
+    try {
+      const perms = graph_('me/permissions', {}, t).filter(function (x) { return x.status === 'granted'; }).map(function (x) { return x.permission; });
+      Logger.log('token ' + (i + 1) + ': ' + (perms.indexOf('pages_manage_posts') >= 0 ? 'มีสิทธิ์โพสต์ (pages_manage_posts)' : 'ยังไม่มีสิทธิ์ pages_manage_posts') + ' · ' + perms.join(','));
+      graph_('me/accounts', { fields: 'id,tasks', limit: 100 }, t).forEach(function (a) { tasks[a.id] = (tasks[a.id] || []).concat(a.tasks || []); });
+    } catch (e) { Logger.log('token ' + (i + 1) + ': ' + e.message); }
+  });
+  pages_().forEach(function (p) {
+    const k = tasks[p.page_id] || [];
+    Logger.log(p.short + ': ' + (k.indexOf('CREATE_CONTENT') >= 0 ? 'โพสต์ได้' : 'ยังโพสต์ไม่ได้ ต้องเพิ่มสิทธิ์ "เนื้อหา" (ตอนนี้มี: ' + (k.join(',') || '-') + ')'));
+  });
+}
+
 // ---------------- API ----------------
 const API_ = {
   me:             { teams: null, fn: function () { return CURRENT_; } },
   bootstrap:      { teams: null, fn: bootstrap },
   saveContent:    { teams: ['content'], fn: function (o) { return saveContent(o, 'manual'); } },
   deleteContent:  { teams: ['content'], fn: deleteContent },
+  startUpload:    { teams: ['content'], fn: startUpload },
+  finishUpload:   { teams: ['content'], fn: finishUpload },
+  publishContent: { teams: ['content'], fn: publishContent },
   updateAd:       { teams: ['content', 'ads'], fn: function (code, patch) {
                       // ทีมคอนเทนต์ติ๊กเลือก/ใส่บรีฟได้ แต่แก้ Ad ID/สถานะไม่ได้
                       if (CURRENT_.team === 'content') { patch = { pick: patch.pick, brief: patch.brief }; if (patch.pick === undefined) delete patch.pick; if (patch.brief === undefined) delete patch.brief; }
