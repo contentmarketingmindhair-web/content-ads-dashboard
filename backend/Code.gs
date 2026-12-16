@@ -455,10 +455,13 @@ function syncAccount_(acc, range, toks) {
     // Post ID ของแต่ละแอด (ไว้จับคู่กับคอนเทนต์อัตโนมัติ)
     const ids = Object.keys(ins.reduce(function (m, r) { m[r.ad_id] = 1; return m; }, {}));
     const story = {};
-    for (let i = 0; i < ids.length; i += 50) {
-      const r = graph_('', { ids: ids.slice(i, i + 50).join(','), fields: 'creative{effective_object_story_id}' }, tok);
-      Object.keys(r || {}).forEach(function (k) { story[k] = r[k].creative && r[k].creative.effective_object_story_id || ''; });
-    }
+    try { for (let i = 0; i < ids.length; i += 50) {
+      // (Graph v26 เลิกใช้ ?ids= แล้ว จึงกรองจากรายการแอดของบัญชีแทน)
+      graph_('act_' + acc.id + '/ads', {
+        fields: 'id,creative{effective_object_story_id}', limit: 50,
+        filtering: JSON.stringify([{ field: 'id', operator: 'IN', value: ids.slice(i, i + 50) }])
+      }, tok).forEach(function (a) { story[a.id] = a.creative && a.creative.effective_object_story_id || ''; });
+    } } catch (e) { note = acc.name + ' (Post ID): ' + e.message; }
     ins.forEach(function (r) {
       // เพจของแอดดูจาก Post ID (<page_id>_<post_id>) เพราะบัญชีรวมยิงให้หลายเพจ
       const sid = story[r.ad_id] || '', pid = sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id;
