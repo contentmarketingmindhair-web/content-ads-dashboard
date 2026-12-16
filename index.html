@@ -15,6 +15,7 @@
     <a href="#dashboard" data-v="dashboard">ภาพรวมรายเดือน</a>
     <a href="#content" data-v="content" data-teams="admin content">บันทึกคอนเทนต์</a>
     <a href="#ads" data-v="ads" data-teams="admin ads content">ทีมยิงแอด</a>
+    <a href="#report" data-v="report">ผลแอดรายคอนเทนต์</a>
     <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
   </nav>
   <span id="who"></span>
@@ -149,6 +150,28 @@
 </section>
 
 <!-- ===== Ad results ===== -->
+<!-- ===== รายงานแอดรายคอนเทนต์ (จากชีตรายงานรายวัน) ===== -->
+<section id="v-report" hidden>
+  <div class="bar card tools">
+    <label style="flex:1 1 160px">เดือน<select id="rMonth"><option value="">กำหนดช่วงเอง</option></select></label>
+    <label style="flex:1 1 140px">ตั้งแต่<input type="date" id="rFrom"></label>
+    <label style="flex:1 1 140px">ถึง<input type="date" id="rTo"></label>
+    <label style="flex:1 1 150px">สาขา<select id="rBranch"><option value="">ทุกสาขา</option></select></label>
+    <label style="flex:1 1 170px">เรียงตาม<select id="rSort">
+      <option value="spend">ค่าใช้จ่ายมากสุด</option><option value="msgs">ทักมากสุด</option><option value="buys">ซื้อมากสุด</option>
+      <option value="cpm">งบ/ทัก ถูกสุด</option><option value="cpb">งบ/ซื้อ ถูกสุด</option><option value="first">ยิงล่าสุด</option>
+    </select></label>
+  </div>
+  <h1 id="rHead">ผลแอดรายคอนเทนต์</h1>
+  <p class="sub" id="rSub">กำลังโหลด…</p>
+  <div class="kpis" id="rKpis"></div>
+  <div class="card panel">
+    <h2 id="rTblHead">ทุกคอนเทนต์</h2>
+    <div class="scroll"><table class="stack" id="rTbl"></table></div>
+  </div>
+  <p class="mute" id="rNote"></p>
+</section>
+
 <section id="v-import" hidden>
   <h1>ผลแอด</h1>
   <p class="sub">ปกติระบบดึงค่าแอด จำนวนทัก และยอดจองจาก Meta ให้ทุกคืน ใช้หน้านี้เมื่ออยากดึงทันที หรือบัญชีโฆษณาไหนยังดึงอัตโนมัติไม่ได้ให้นำเข้า CSV</p>

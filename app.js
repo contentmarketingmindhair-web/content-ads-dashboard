@@ -56,7 +56,7 @@ async function load() {
 function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
 
 /* ---------------- routing / roles ---------------- */
-const views = ['dashboard', 'content', 'ads', 'import'];
+const views = ['dashboard', 'content', 'ads', 'import', 'report'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
 function route() {
   if (!D) return;
@@ -64,6 +64,7 @@ function route() {
   let v = location.hash.slice(1);
   if (!views.includes(v) || !can(v)) v = D.me.team === 'content' ? 'content' : D.me.team === 'ads' ? 'ads' : 'dashboard';
   for (const x of views) $('#v-' + x).hidden = x !== v;
+  if (v === 'report') loadReport();
   document.querySelectorAll('nav a').forEach(a => a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 addEventListener('hashchange', route);
@@ -519,6 +520,66 @@ $('#iGo').onclick = async () => {
   catch (err) { $('#iMsg').textContent = 'นำเข้าไม่สำเร็จ: ' + err.message; }
   $('#iGo').disabled = false;
 };
+
+/* ---------------- ผลแอดรายคอนเทนต์ (ชีตรายงานรายวัน) ---------------- */
+let R = null, rKey = '', rBusy = false;
+const rMonths = () => { if (!R || !R.min) return []; const out = []; let m = R.max.slice(0, 7); while (m >= R.min.slice(0, 7)) { out.push(m); m = prevMonth(m); } return out; };
+const dYear = d => { if (!d) return ''; const [y, m, dd] = ymd(d); return new Date(y, m - 1, dd).toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: 'numeric'}); };
+const lastDay = m => { const [y, mo] = ymd(m); return m + '-' + pad(new Date(y, mo, 0).getDate()); };
+async function loadReport(force) {
+  let from = $('#rFrom').value, to = $('#rTo').value;
+  const key = from + '|' + to;
+  if (rBusy || (!force && R && key === rKey)) return;
+  rBusy = true; $('#rSub').textContent = 'กำลังโหลดข้อมูลจากชีตรายงาน…';
+  try {
+    R = await api('archiveReport', from, to);  // ครั้งแรกไม่ส่งช่วง หลังบ้านเลือกเดือนล่าสุดที่มีข้อมูลให้
+    $('#rFrom').value = R.from; $('#rTo').value = R.to; rKey = R.from + '|' + R.to;
+    renderReport();
+  } catch (err) { $('#rSub').textContent = 'โหลดไม่สำเร็จ: ' + err.message; }
+  rBusy = false;
+}
+function renderReport() {
+  if (!R) return;
+  const ms = rMonths(), f = $('#rFrom').value, t = $('#rTo').value;
+  const cur = ms.find(m => f === m + '-01' && t === lastDay(m)) || '';
+  fillSelect($('#rMonth'), ms.map(m => [m, mLong(m)]), cur);
+  const brs = [...new Set(R.rows.map(r => r.branch))].sort((a, b) => a.localeCompare(b, 'th'));
+  fillSelect($('#rBranch'), brs.map(b => [b, b]));
+  const br = $('#rBranch').value;
+  // รวมต่อคอนเทนต์ (ทุกสาขา: คอนเทนต์เดียวกันที่ยิงหลายสาขารวมเป็นแถวเดียว)
+  const per = {};
+  for (const r of R.rows) {
+    if (br && r.branch !== br) continue;
+    const a = per[r.cid] || (per[r.cid] = {cid: r.cid, br: new Set(), spend: 0, msgs: 0, buys: 0, ads: 0, first: r.first, last: r.last});
+    a.br.add(r.branch); a.spend += r.spend; a.msgs += r.msgs; a.buys += r.buys; a.ads += r.ads;
+    if (r.first < a.first) a.first = r.first; if (r.last > a.last) a.last = r.last;
+  }
+  const rows = Object.values(per).filter(r => r.spend > 0 || r.msgs > 0 || r.buys > 0);
+  rows.forEach(r => { r.cpm = r.msgs ? r.spend / r.msgs : null; r.cpb = r.buys ? r.spend / r.buys : null; });
+  const k = $('#rSort').value, inf = v => v == null ? Infinity : v;
+  rows.sort(k === 'cpm' || k === 'cpb' ? (a, b) => inf(a[k]) - inf(b[k]) || b.spend - a.spend : k === 'first' ? (a, b) => b.first.localeCompare(a.first) : (a, b) => b[k] - a[k] || b.spend - a.spend);
+  const tot = rows.reduce((s, r) => ({spend: s.spend + r.spend, msgs: s.msgs + r.msgs, buys: s.buys + r.buys}), {spend: 0, msgs: 0, buys: 0});
+  const range = f && t ? `${dLabel(f)} – ${dYear(t)}` : 'ทุกช่วง';
+  $('#rHead').textContent = `ผลแอดรายคอนเทนต์ · ${cur ? mLong(cur) : range}${br ? ' · ' + br : ''}`;
+  $('#rSub').textContent = rows.length ? `${fmt(rows.length)} คอนเทนต์ที่ยิงแอด ค่าใช้จ่ายรวม ${baht(tot.spend)}` : (R.min ? 'ไม่มีข้อมูลแอดในช่วงนี้' : 'ชีตรายงานยังไม่มีข้อมูล');
+  const kp = [['ค่าใช้จ่ายรวม', baht(tot.spend), 1], ['จำนวนทัก', fmt(tot.msgs)], ['งบ/ทัก', baht(tot.msgs ? tot.spend / tot.msgs : null)], ['จำนวนซื้อ (Meta)', fmt(tot.buys)], ['งบ/ซื้อ', baht(tot.buys ? tot.spend / tot.buys : null)], ['คอนเทนต์ที่ยิง', fmt(rows.length)]];
+  $('#rKpis').innerHTML = kp.map(([l, v, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div></div>`).join('');
+  $('#rTblHead').textContent = br ? `คอนเทนต์ที่ยิงในสาขา${br}` : 'ทุกคอนเทนต์ (รวมทุกสาขา)';
+  const card = r => {
+    const c = R.codes[r.cid] || {}, post = r.cid.startsWith('POST:') ? r.cid.slice(5) : '';
+    const url = safeUrl(c.url) || (post ? 'https://www.facebook.com/' + post : '');
+    const name = c.code ? `<span class="code">${esc(c.code)}</span> <span class="clamp2">${esc(c.title)}</span>` : `<span class="mute">${esc(post ? 'โพสต์ ' + post.split('_')[1] : r.cid)}</span>`;
+    return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}</div></div>`;
+  };
+  $('#rTbl').innerHTML = rows.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}<th class="n">จำนวนทัก</th><th class="n">งบ/ทัก</th><th class="n">จำนวนซื้อ</th><th class="n">งบ/ซื้อ</th><th>ยิงครั้งแรก</th><th class="n">ค่าใช้จ่าย</th><th class="n">จำนวนแอด</th></tr></thead><tbody>${
+    rows.map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td>${dLabel(r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
+  }</tbody><tfoot><tr><td>รวม</td>${br ? '' : '<td></td>'}<td class="n">${fmt(tot.msgs)}</td><td class="n">${baht(tot.msgs ? tot.spend / tot.msgs : null)}</td><td class="n">${fmt(tot.buys)}</td><td class="n">${baht(tot.buys ? tot.spend / tot.buys : null)}</td><td></td><td class="n">${baht(tot.spend)}</td><td></td></tr></tfoot>`
+    : '<tbody><tr><td class="empty" style="border:0">ไม่มีคอนเทนต์ที่ยิงแอดในช่วงนี้</td></tr></tbody>';
+  $('#rNote').innerHTML = `ข้อมูลจาก <a href="${esc(safeUrl(R.sheet))}" target="_blank" rel="noopener">ชีตรายงานคอนเทนต์ Meta Ads รายวัน</a> มีข้อมูลตั้งแต่ ${dYear(R.min)} ถึง ${dYear(R.max)}${R.updated ? ' · ดึงล่าสุด: ' + esc(R.updated) : ''} · จำนวนซื้อคือยอดที่ Meta รายงาน ไม่ใช่ยอดจองจากมูลค่าการซื้อ`;
+}
+$('#rMonth').onchange = () => { const m = $('#rMonth').value; if (!m) return; $('#rFrom').value = m + '-01'; $('#rTo').value = lastDay(m); loadReport(); };
+$('#rFrom').onchange = $('#rTo').onchange = () => { if ($('#rFrom').value && $('#rTo').value && $('#rFrom').value > $('#rTo').value) $('#rTo').value = $('#rFrom').value; loadReport(); };
+$('#rBranch').onchange = $('#rSort').onchange = renderReport;
 
 /* ---------------- start ---------------- */
 function renderAll() {
