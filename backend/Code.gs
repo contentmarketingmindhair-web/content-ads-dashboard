@@ -805,6 +805,69 @@ function checkPublishAccess() {
   });
 }
 
+// ---------------- รายงานแอดรายคอนเทนต์ (ชีต "MINDHAIR — รายงานคอนเทนต์ Meta Ads รายวัน") ----------------
+const ARCHIVE_SHEET_ID_DEFAULT = '1zdQvGMJ7OnkcgDYxeTuoZ2_RzYVxYV-kg1uGDr1nqJA';
+function archiveSs_() {
+  const id = PropertiesService.getScriptProperties().getProperty('ARCHIVE_SHEET_ID') || ARCHIVE_SHEET_ID_DEFAULT;
+  return SpreadsheetApp.openById(id);
+}
+function ymd_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, 'Asia/Bangkok', 'yyyy-MM-dd');
+  const m = String(v || '').match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  return m ? m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2) : '';
+}
+/** ผลแอดรายคอนเทนต์ในช่วงวันที่ [from, to] จากแท็บ DAILY_CONTENT รวมต่อ (สาขา, Content ID) */
+function archiveReport(from, to) {
+  const ss = archiveSs_(), sh = ss.getSheetByName('DAILY_CONTENT');
+  if (!sh) throw new Error('ไม่พบแท็บ DAILY_CONTENT ในชีตรายงานคอนเทนต์');
+  const v = sh.getDataRange().getValues(), h = v.shift().map(function (x) { return str_(x); });
+  const col = function (name) { const i = h.indexOf(name); if (i < 0) throw new Error('ไม่พบคอลัมน์ ' + name + ' ใน DAILY_CONTENT'); return i; };
+  const cD = col('วันที่'), cB = col('สาขา'), cC = col('Content ID กลาง'), cA = col('Ad ID ทั้งหมด'), cM = col('จำนวนทัก'), cP = col('จำนวนซื้อ (Meta)'), cS = col('ค่าใช้จ่ายจริง');
+  from = ymd_(from); to = ymd_(to);
+  let min = '', max = '';
+  const ds = v.map(function (r) { const d = ymd_(r[cD]); if (d) { if (!min || d < min) min = d; if (d > max) max = d; } return d; });
+  if (!from && !to && max) {  // ไม่ระบุช่วง: ใช้เดือนล่าสุดที่มีข้อมูล
+    from = max.slice(0, 8) + '01';
+    const y = +max.slice(0, 4), m = +max.slice(5, 7);
+    to = max.slice(0, 8) + ('0' + new Date(y, m, 0).getDate()).slice(-2);
+  }
+  const agg = {};
+  v.forEach(function (r, i) {
+    const d = ds[i], cid = str_(r[cC]);
+    if (!d || !cid) return;
+    if ((from && d < from) || (to && d > to)) return;
+    const b = str_(r[cB]) || 'ไม่ระบุสาขา', k = b + '|' + cid;
+    const a = agg[k] || (agg[k] = { branch: b, cid: cid, spend: 0, msgs: 0, buys: 0, first: d, last: d, ads: {} });
+    const sp = num_(r[cS]);
+    a.spend += sp; a.msgs += num_(r[cM]); a.buys += num_(r[cP]);
+    if (sp > 0 || num_(r[cM]) > 0) { if (d < a.first) a.first = d; if (d > a.last) a.last = d; }
+    str_(r[cA], 5000).split(/[,\s]+/).forEach(function (x) { if (x) a.ads[x] = 1; });
+  });
+  const rows = Object.keys(agg).map(function (k) {
+    const a = agg[k]; a.ads = Object.keys(a.ads).length; a.spend = Math.round(a.spend * 100) / 100; return a;
+  });
+  // รูป: ใช้รูปจากคอนเทนต์ในระบบเราก่อน (ถ้า Post ID ตรงกัน) ไม่งั้นใช้ "ลิงก์รูป" จากหน้ารายเดือน
+  const want = {}; rows.forEach(function (r) { want[r.cid] = 1; });
+  const imgs = {}, codes = {};
+  rows_('Contents').forEach(function (c) {
+    const k = 'POST:' + str_(c.post_id);
+    if (want[k] && !codes[k]) { codes[k] = { code: str_(c.code), title: str_(c.title, 200), url: str_(c.url, 500) }; if (/^https:/.test(str_(c.thumb))) imgs[k] = str_(c.thumb, 2000); }
+  });
+  ss.getSheets().forEach(function (s) {
+    if (!/^\d{4}-\d{2}_รวมทุกสาขา$/.test(s.getName()) || s.getLastRow() < 2) return;
+    const hv = s.getRange(1, 1, 1, s.getLastColumn()).getValues()[0].map(function (x) { return str_(x); });
+    const iC = hv.indexOf('Content ID กลาง'), iL = hv.indexOf('ลิงก์รูป');
+    if (iC < 0 || iL < 0) return;
+    s.getRange(2, 1, s.getLastRow() - 1, s.getLastColumn()).getValues().forEach(function (r) {
+      const k = str_(r[iC]), u = str_(r[iL], 2000);
+      if (want[k] && !imgs[k] && /^https:/.test(u)) imgs[k] = u;
+    });
+  });
+  let updated = '';
+  try { const st = ss.getSheetByName('STATUS'); if (st) st.getDataRange().getValues().forEach(function (r) { if (str_(r[0]) === 'ผลรอบล่าสุด') updated = str_(r[1], 200); }); } catch (e) {}
+  return { from: from, to: to, min: min, max: max, rows: rows, imgs: imgs, codes: codes, updated: updated, sheet: ss.getUrl() };
+}
+
 // ---------------- API ----------------
 const API_ = {
   me:             { teams: null, fn: function () { return CURRENT_; } },
@@ -821,7 +884,8 @@ const API_ = {
   saveManualStat: { teams: ['ads'], fn: saveManualStat },
   importStats:    { teams: ['ads'], fn: importStats },
   syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
-  importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } }
+  importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } },
+  archiveReport:  { teams: null, fn: archiveReport }
 };
 // ช่องสำหรับ AI (Codex / Claude Code) ใช้ AI_KEY แทน PIN
 const AI_API_ = {
