@@ -55,6 +55,55 @@ async function load() {
 }
 function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
 
+/* ---------------- รหัสรูป: ใช้รวมคอนเทนต์ที่รูปเหมือนกัน (ลงหลายเพจ) ----------------
+   ย่อรูปเหลือ 9x8 แล้วเทียบความสว่างช่องติดกัน (dHash 64 บิต) รูปเดียวกันที่ Facebook บีบอัดต่างกันยังได้ค่าใกล้กัน
+   คำนวณในเบราว์เซอร์ครั้งเดียว แล้วเก็บในเครื่องและส่งเก็บหลังบ้าน */
+const IH_KEY = 'cad_ihash_v1', IH_DIST = 10;
+let IH = {}; try { IH = JSON.parse(store.get(IH_KEY) || '{}') || {}; } catch { IH = {}; }
+const ihFail = new Set(), ihBusy = new Set();
+let ihTimer = null, ihSend = [];
+async function imgHash(url) {
+  const blob = await (await fetch(url)).blob(), bm = await createImageBitmap(blob);
+  const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(9, 8) : Object.assign(document.createElement('canvas'), {width: 9, height: 8});
+  const x = cv.getContext('2d'); x.drawImage(bm, 0, 0, 9, 8);
+  const d = x.getImageData(0, 0, 9, 8).data; let hex = '';
+  for (let y = 0; y < 8; y++) {
+    let byte = 0;
+    for (let i = 0; i < 8; i++) {
+      const p = (y * 9 + i) * 4, q = p + 4;
+      byte = byte << 1 | ((d[p] * .3 + d[p + 1] * .59 + d[p + 2] * .11) > (d[q] * .3 + d[q + 1] * .59 + d[q + 2] * .11) ? 1 : 0);
+    }
+    hex += byte.toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+const ham = (a, b) => { let n = 0; for (let i = 0; i < 16; i += 2) { let v = parseInt(a.slice(i, i + 2), 16) ^ parseInt(b.slice(i, i + 2), 16); while (v) { n += v & 1; v >>= 1; } } return n; };
+function seedHashes(list) { for (const [id, h] of list) if (id && h && !IH[id]) IH[id] = h; }
+/** คำนวณรหัสรูปที่ยังไม่มี (ทีละ 6 รูป) เสร็จแล้วเรียก done เพื่อวาดใหม่ */
+function ensureHashes(items, done) {
+  const todo = items.filter(x => x.id && x.url && !IH[x.id] && !ihFail.has(x.id) && !ihBusy.has(x.id));
+  if (!todo.length) return;
+  todo.forEach(x => ihBusy.add(x.id));
+  let i = 0;
+  const work = async () => { while (i < todo.length) { const x = todo[i++]; try { IH[x.id] = await imgHash(x.url); ihSend.push({id: x.id, h: IH[x.id]}); } catch { ihFail.add(x.id); } ihBusy.delete(x.id); } };
+  Promise.all(Array.from({length: 6}, work)).then(() => {
+    store.set(IH_KEY, JSON.stringify(IH));
+    clearTimeout(ihTimer);
+    ihTimer = setTimeout(() => { const l = ihSend.splice(0); if (l.length) api('saveHashes', l).catch(() => {}); }, 1500);
+    done();
+  });
+}
+/** จัดกลุ่มตามรหัสรูป: items = [{k, h}] คืน k -> คีย์กลุ่ม (ตัวที่ไม่มีรหัสรูปอยู่กลุ่มตัวเอง) */
+function simGroups(items) {
+  const reps = [], out = {};
+  for (const it of items) {
+    if (!it.h) { out[it.k] = it.k; continue; }
+    const g = reps.find(r => ham(r.h, it.h) <= IH_DIST);
+    if (g) out[it.k] = g.k; else { reps.push(it); out[it.k] = it.k; }
+  }
+  return out;
+}
+
 /* ---------------- routing / roles ---------------- */
 const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
@@ -360,10 +409,16 @@ function renderContent() {
   // ดูทุกสาขา: รวมคอนเทนต์ที่ข้อความบรรทัดแรกเหมือนกัน (ลงหลายเพจ) เป็นการ์ดเดียว
   $('#cSameL').hidden = !!pg;
   const same = !pg && $('#cSame').checked, groups = [], gi = {};
+  let grp = {};
+  if (same) {
+    seedHashes(D.contents.map(c => [c.post_id, c.ihash]));
+    ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderContent);
+    grp = simGroups(list.map(c => ({k: c.code, h: IH[c.post_id]})));
+  }
   for (const c of list) {
-    const k = same && normTitle(c.title);
-    if (k && gi[k] !== undefined) groups[gi[k]].push(c);
-    else { if (k) gi[k] = groups.length; groups.push([c]); }
+    const k = same ? grp[c.code] : c.code;
+    if (gi[k] !== undefined) groups[gi[k]].push(c);
+    else { gi[k] = groups.length; groups.push([c]); }
   }
   $('#cListTitle').textContent = (selDay ? `คอนเทนต์วันที่ ${dLabel(selDay)}` : 'รายการคอนเทนต์') + ` (${fmt(groups.length)}${groups.length !== list.length ? ` คอนเทนต์ จาก ${fmt(list.length)} โพสต์` : ''})`;
   const acts = c => `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
@@ -577,12 +632,8 @@ async function loadReport(force) {
   rBusy = false;
 }
 // ข้อความบรรทัดแรกของโพสต์ (ไม่นับชื่อแอดที่ Meta ตั้งให้อัตโนมัติ หรือโพสต์ที่ไม่มีข้อความ)
-function normTitle(title) {
-  const t = String(title || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  if (t.length < 8 || /^โฆษณา|^\(ไม่มีข้อความ\)|^new .* ad\b/.test(t)) return '';
-  return 'T:' + t;
-}
-function sameKey(cid) { return normTitle((R.codes[cid] || {}).title); }
+// รหัสรูปของแถวในรายงาน (ใช้ Post ID เป็นกุญแจ)
+const rPostId = cid => cid.startsWith('POST:') ? cid.slice(5) : ((D && D.contents.find(c => c.code === cid)) || {}).post_id || cid;
 function renderReport() {
   if (!R) return;
   const ms = rMonths(), f = $('#rFrom').value, t = $('#rTo').value;
@@ -595,10 +646,17 @@ function renderReport() {
   // ดูรวมสาขาและติ๊ก "รวมโพสต์ที่เหมือนกัน": โพสต์คนละเพจ/คนละครั้งที่ข้อความบรรทัดแรกตรงกันนับเป็นคอนเทนต์เดียว
   $('#rSameL').hidden = !!br;
   const same = !br && $('#rSame').checked;
+  let grp = {};
+  if (same) {
+    seedHashes(Object.entries(R.hashes || {}).map(([cid, h]) => [rPostId(cid), h]));
+    const cids = [...new Set(R.rows.map(r => r.cid))];
+    ensureHashes(cids.map(cid => ({id: rPostId(cid), url: R.imgs[cid]})), renderReport);
+    grp = simGroups(cids.map(cid => ({k: cid, h: IH[rPostId(cid)]})));
+  }
   const per = {};
   for (const r of R.rows) {
     if (br && r.branch !== br) continue;
-    const k = (same && sameKey(r.cid)) || r.cid;
+    const k = (same && grp[r.cid]) || r.cid;
     const a = per[k] || (per[k] = {cid: r.cid, cids: new Set(), br: new Set(), spend: 0, msgs: 0, buys: 0, ads: 0, first: r.first, last: r.last, posted: r.posted || ''});
     a.cids.add(r.cid); a.br.add(r.branch); a.spend += r.spend; a.msgs += r.msgs; a.buys += r.buys; a.ads += r.ads;
     if (r.first < a.first) a.first = r.first; if (r.last > a.last) a.last = r.last;
@@ -625,7 +683,7 @@ function renderReport() {
     const url = safeUrl(c.url) || (post ? 'https://www.facebook.com/' + post : '');
     const name = c.code ? `<span class="code">${esc(c.code)}</span> <span class="clamp2">${esc(c.title)}</span>` : (c.title ? `<span class="clamp2">${esc(c.title)}</span>` : `<span class="mute">${esc(post ? 'โพสต์ ' + post.split('_')[1] : 'แอด ' + r.cid.replace(/^AD:/, ''))}</span>`);
     const n = r.cids ? r.cids.size : 1;
-    return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${n > 1 ? `<div class="mute" style="font-size:12px">รวม ${n} โพสต์ที่หน้าตาเหมือนกัน</div>` : ''}</div></div>`;
+    return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${n > 1 ? `<div class="mute" style="font-size:12px">รวม ${n} โพสต์ที่รูปเหมือนกัน</div>` : ''}</div></div>`;
   };
   $('#rTbl').innerHTML = rows.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}${th('msgs', 'จำนวนทัก')}${th('cpm', 'งบ/ทัก')}${th('buys', 'จำนวนจอง')}${th('cpb', 'งบ/จอง')}${rFresh ? th('posted', 'วันที่โพสต์') : th('first', 'ยิงครั้งแรก')}${th('spend', 'ค่าใช้จ่าย')}${th('ads', 'จำนวนแอด')}</tr></thead><tbody>${
     rows.map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td class="n">${dLabel(rFresh ? r.posted : r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
