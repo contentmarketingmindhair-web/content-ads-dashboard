@@ -352,13 +352,34 @@ function importStats(rows) {
 }
 
 // ---------------- ดึงผลแอดจาก Meta (ทาง B) ----------------
-function graph_(path, params) {
-  const token = PropertiesService.getScriptProperties().getProperty('META_TOKEN');
+/** token ทุกตัวใน Script Properties ที่ชื่อขึ้นต้นด้วย META_TOKEN (หนึ่ง token ต่อหนึ่งพอร์ตโฟลิโอธุรกิจ) */
+function tokens_() {
+  const all = PropertiesService.getScriptProperties().getProperties();
+  return Object.keys(all).filter(function (k) { return /^META_TOKEN/.test(k) && all[k]; }).sort().map(function (k) { return all[k]; });
+}
+/** บัญชีโฆษณาที่ต้องดึง: บัญชีของแต่ละสาขาในแท็บ Pages + บัญชีรวม (EXTRA_AD_ACCOUNTS เช่น "1605175060684687:กระดานA,...") */
+const DEFAULT_EXTRA_ACCOUNTS = '1605175060684687:กระดานA';
+function adAccounts_() {
+  const out = [], seen = {};
+  pages_().forEach(function (p) {
+    if (!p.ad_account_id || seen[p.ad_account_id]) return;
+    seen[p.ad_account_id] = 1; out.push({ id: p.ad_account_id, name: p.short, page_id: p.page_id });
+  });
+  const extra = PropertiesService.getScriptProperties().getProperty('EXTRA_AD_ACCOUNTS');
+  String(extra == null ? DEFAULT_EXTRA_ACCOUNTS : extra).split(',').forEach(function (x) {
+    const a = x.split(':'), id = String(a[0] || '').replace(/\D/g, '');
+    if (!id || seen[id]) return;
+    seen[id] = 1; out.push({ id: id, name: str_(a[1] || id, 50), page_id: '' });
+  });
+  return out;
+}
+function graph_(path, params, token) {
+  token = token || tokens_()[0];
   if (!token) throw new Error('ยังไม่ได้ตั้งค่า META_TOKEN');
   const q = Object.keys(params || {}).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
   let url = 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + path + (q ? '?' + q : '');
   const out = [];
-  for (let guard = 0; url && guard < 50; guard++) {
+  for (let guard = 0; url && guard < 300; guard++) {
     const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
     const body = JSON.parse(res.getContentText() || '{}');
     if (body.error) throw new Error('Meta: ' + body.error.message);
@@ -383,31 +404,42 @@ function syncMeta(days) {
   const until = new Date(), since = new Date(Date.now() - (days - 1) * 86400000);
   const range = JSON.stringify({ since: fmtDate_(since), until: fmtDate_(until) });
   const notes = [], list = [], audRows = [];
-  pages_().forEach(function (p) {
-    if (!p.ad_account_id) return;
+  const toks = tokens_();
+  if (!toks.length) throw new Error('ยังไม่ได้ตั้งค่า META_TOKEN');
+  adAccounts_().forEach(function (acc) {
+    // ใช้ token ตัวแรกที่เข้าบัญชีนี้ได้ (แต่ละพอร์ตโฟลิโอใช้ token ของตัวเอง)
+    let tok = null, ins = null, lastErr = null;
+    for (let t = 0; t < toks.length && !ins; t++) {
+      try {
+        ins = graph_('act_' + acc.id + '/insights', {
+          level: 'ad', time_increment: 1, time_range: range, limit: 500,
+          fields: 'ad_id,ad_name,date_start,spend,actions,action_values', action_attribution_windows: '["7d_click","1d_view"]'
+        }, toks[t]);
+        tok = toks[t];
+      } catch (e) { lastErr = e; }
+    }
+    if (!ins) { notes.push(acc.name + ': ' + (lastErr ? lastErr.message : 'เข้าไม่ได้')); return; }
     try {
-      const ins = graph_('act_' + p.ad_account_id + '/insights', {
-        level: 'ad', time_increment: 1, time_range: range, limit: 500,
-        fields: 'ad_id,ad_name,date_start,spend,actions,action_values', action_attribution_windows: '["7d_click","1d_view"]'
-      });
       // Post ID ของแต่ละแอด (ไว้จับคู่กับคอนเทนต์อัตโนมัติ)
       const ids = Object.keys(ins.reduce(function (m, r) { m[r.ad_id] = 1; return m; }, {}));
       const story = {};
       for (let i = 0; i < ids.length; i += 50) {
-        const r = graph_('', { ids: ids.slice(i, i + 50).join(','), fields: 'creative{effective_object_story_id}' });
+        const r = graph_('', { ids: ids.slice(i, i + 50).join(','), fields: 'creative{effective_object_story_id}' }, tok);
         Object.keys(r || {}).forEach(function (k) { story[k] = r[k].creative && r[k].creative.effective_object_story_id || ''; });
       }
       ins.forEach(function (r) {
+        // เพจของแอดดูจาก Post ID (<page_id>_<post_id>) เพราะบัญชีรวมยิงให้หลายเพจ
+        const sid = story[r.ad_id] || '', pid = sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id;
         list.push({
-          key: r.ad_id + '|' + r.date_start, date: r.date_start, ad_account_id: p.ad_account_id, page_id: p.page_id,
+          key: r.ad_id + '|' + r.date_start, date: r.date_start, ad_account_id: acc.id, page_id: pid,
           ad_id: r.ad_id, ad_name: str_(r.ad_name, 200), story_id: story[r.ad_id] || '', code: '',
           spend: num_(r.spend), msgs: pick_(r.actions, MSG_ACTION_TYPES), bookings: pick_(r.action_values, BOOKING_ACTION_TYPES), source: 'meta'
         });
       });
       // กลุ่มเป้าหมายที่มีอยู่ (ให้ทีมแอดเลือกในบรีฟ)
-      graph_('act_' + p.ad_account_id + '/saved_audiences', { fields: 'id,name', limit: 200 }).forEach(function (a) { audRows.push([p.ad_account_id, a.id, a.name, 'saved', now_()]); });
-      graph_('act_' + p.ad_account_id + '/customaudiences', { fields: 'id,name', limit: 200 }).forEach(function (a) { audRows.push([p.ad_account_id, a.id, a.name, 'custom', now_()]); });
-    } catch (e) { notes.push(p.short + ': ' + e.message); }
+      graph_('act_' + acc.id + '/saved_audiences', { fields: 'id,name', limit: 200 }, tok).forEach(function (a) { audRows.push([acc.id, a.id, a.name, 'saved', now_()]); });
+      graph_('act_' + acc.id + '/customaudiences', { fields: 'id,name', limit: 200 }, tok).forEach(function (a) { audRows.push([acc.id, a.id, a.name, 'custom', now_()]); });
+    } catch (e) { notes.push(acc.name + ': ' + e.message); }
   });
   const lock = LockService.getScriptLock(); lock.waitLock(60000);
   try {
