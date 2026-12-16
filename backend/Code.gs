@@ -1,0 +1,501 @@
+/**
+ * MINDHAIR – แดชบอร์ดคอนเทนต์ & ยิงแอด : ระบบหลังบ้าน (Google Apps Script)
+ * ผูกกับ Google Sheet "Content Ads Dashboard"
+ *
+ * ติดตั้ง (ครั้งเดียว) ดูขั้นตอนเต็มใน README.md
+ * 1) สร้าง Google Sheet ใหม่ชื่อ "Content Ads Dashboard" > ส่วนขยาย > Apps Script > วางไฟล์นี้แทน Code.gs
+ * 2) ตั้งค่าโปรเจกต์ (รูปเฟือง) > เขตเวลา = (GMT+07:00) Bangkok
+ * 3) เลือกฟังก์ชัน setup > เรียกใช้ > อนุญาตสิทธิ์  (สร้างแท็บ + ใส่ 12 เพจ + สร้าง AI Key)
+ * 4) แท็บ PIN: ใส่ PIN ของแต่ละคน (ห้ามซ้ำ)
+ * 5) (ดึงผลแอดอัตโนมัติ) ตั้งค่าโปรเจกต์ > คุณสมบัติของสคริปต์ > เพิ่ม META_TOKEN = token ของ System User
+ *    แล้วเรียกใช้ installNightlySync 1 ครั้ง
+ * 6) การทำให้ใช้งานได้ > การทำให้ใช้งานได้รายการใหม่ > เว็บแอป
+ *    ดำเนินการในฐานะ: ฉัน · ผู้มีสิทธิ์เข้าถึง: ทุกคน > คัดลอก URL (ลงท้าย /exec) ไปใส่ config.js
+ */
+
+// ======================= ตั้งค่าหลัก =======================
+const APP = 'MINDHAIR Content & Ads';
+const GRAPH_VERSION = 'v26.0';
+// ทีม: admin = หัวหน้าฝ่ายการตลาด (ทำได้ทุกอย่าง), content, ads, exec = ผู้บริหาร (ดูอย่างเดียว)
+const TEAMS = ['admin', 'content', 'ads', 'exec'];
+const STATUSES = ['รอยิงแอด', 'เลือกยิงแล้ว', 'กำลังยิง', 'หยุดยิง', 'ไม่ยิง'];
+// เพจที่ใช้งาน (page_id จาก Facebook) + บัญชีโฆษณาของสาขา (แก้ในแท็บ Pages ได้ภายหลัง)
+const DEFAULT_PAGES = [
+  ['104344895392053',  'ร้านเสริมสวย MindHair เดอะมอลล์ท่าพระ',               'ท่าพระ',        '567847312675755'],
+  ['910938085434015',  'ร้านเสริมสวย MindHair เดอะมอลบางกะปิ ชั้น M',          'บางกะปิ',       '613096877918180'],
+  ['115024293289390',  'ร้านเสริมสวย MindHair ชั้น2 เมเจอร์ปิ่นเกล้า',          'ปิ่นเกล้า',      '950364413147134'],
+  ['189717774213972',  'ร้านเสริมสวย MindHair บิ๊กซีอ่อนนุช-สุขุมวิท77',        'อ่อนนุช',       '1645185636098717'],
+  ['402106672982742',  'ร้านเสริมสวย MindHair เซ็นทรัลรามอินทรา',               'รามอินทรา',     '2574961622713229'],
+  ['495481910310081',  'ร้านเสริมสวยMindHair ชั้น1บิ๊กซี Place สมุทรปราการ',     'สมุทรปราการ',   '3804458286360545'],
+  ['659209647839201',  'ร้านเสริมสวย MindHair บิ๊กซีวงศ์สว่าง',                 'วงศ์สว่าง',      '1122511255407955'],
+  ['668786542991600',  'ร้านเสริมสวยMindHair ฟิวเจอร์พาร์ครังสิต ชั้น 3',        'รังสิต',         '1024265635805554'],
+  ['1380173002294124', 'ร้านเสริมสวย MindHair ติดเดอะมอลงามวงศ์วาน',            'งามวงศ์วาน',    '561395520103285'],
+  ['1028152917038908', 'ร้านเสริมสวย MindHair ชั้น1 เซ็นทรัลชลบุรี',             'ชลบุรี',         '561211030330714'],
+  ['1284115711458524', 'ร้านเสริมสวย MindHair เซ็นทรัลนครปฐม ชั้น 2',           'นครปฐม',        '4551260881790333'],
+  ['1338809529315553', 'ร้านเสริมสวย MindHair มาร์เก็ตวิลเลจสุวรรณภูมิ ชั้น 3',  'สุวรรณภูมิ',     '2283576472212760']
+];
+// ยอดจอง = มูลค่าการซื้อจากคำสั่งซื้อที่แอดมินสร้างใน Facebook (1 บาท = จอง 1 คน)
+// ใช้ action type แรกที่มีค่าตามลำดับนี้ (กันนับซ้ำ)
+const BOOKING_ACTION_TYPES = ['onsite_conversion.purchase', 'omni_purchase', 'purchase'];
+const MSG_ACTION_TYPES = ['onsite_conversion.messaging_conversation_started_7d'];
+// ===========================================================
+
+const SH = {
+  Pages:     ['page_id', 'page_name', 'short', 'ad_account_id', 'active'],
+  Contents:  ['code', 'created_at', 'date', 'page_id', 'type', 'title', 'product', 'url', 'post_id', 'by', 'note',
+              'status', 'ad_ids', 'pick', 'brief', 'source', 'updated_at', 'updated_by'],
+  AdStats:   ['key', 'date', 'month', 'ad_account_id', 'page_id', 'ad_id', 'ad_name', 'story_id', 'code',
+              'spend', 'msgs', 'bookings', 'source', 'updated_at'],
+  Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
+  PIN:       ['name', 'team', 'pin'],
+  Log:       ['at', 'who', 'action', 'detail']
+};
+
+function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
+function sheet_(name) {
+  const s = ss_().getSheetByName(name);
+  if (!s) throw new Error('ไม่พบแท็บ ' + name + ' (เรียกใช้ setup ก่อน)');
+  return s;
+}
+
+function setup() {
+  const ss = ss_();
+  Object.keys(SH).forEach(function (name) {
+    let s = ss.getSheetByName(name);
+    if (!s) s = ss.insertSheet(name);
+    const h = SH[name];
+    const cur = s.getRange(1, 1, 1, h.length).getValues()[0];
+    if (cur.join('') === '') s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold');
+    s.setFrozenRows(1);
+  });
+  // ข้อความทุกช่องเป็นข้อความ (กัน ID ยาวกลายเป็นเลขวิทยาศาสตร์)
+  ['Pages', 'Contents', 'AdStats', 'Audiences', 'PIN'].forEach(function (n) { sheet_(n).getRange('A:I').setNumberFormat('@'); });
+  const pages = sheet_('Pages');
+  if (pages.getLastRow() < 2) {
+    pages.getRange(2, 1, DEFAULT_PAGES.length, 5).setValues(DEFAULT_PAGES.map(function (p) { return p.concat(['TRUE']); }));
+  }
+  const pin = sheet_('PIN');
+  if (pin.getLastRow() < 2) {
+    pin.getRange(2, 1, 6, 3).setValues([
+      ['แพร', 'admin', ''], ['เจน', 'content', ''], ['เกมส์', 'content', ''],
+      ['อ็อด', 'ads', ''], ['เชฐ', 'ads', ''], ['ตู้', 'ads', '']
+    ]);
+  }
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('AI_KEY')) props.setProperty('AI_KEY', Utilities.getUuid().replace(/-/g, ''));
+  CacheService.getScriptCache().remove('pins_v1');
+  Logger.log('เสร็จแล้ว ใส่ PIN ในแท็บ PIN ได้เลย  AI_KEY อยู่ใน ตั้งค่าโปรเจกต์ > คุณสมบัติของสคริปต์');
+}
+
+// ---------------- อ่าน/เขียนแท็บแบบเป็นออบเจกต์ ----------------
+function rows_(name) {
+  const s = sheet_(name), h = SH[name], n = s.getLastRow() - 1;
+  if (n < 1) return [];
+  return s.getRange(2, 1, n, h.length).getValues().map(function (r, i) {
+    const o = { _row: i + 2 };
+    h.forEach(function (k, j) { o[k] = r[j] instanceof Date ? fmtDate_(r[j]) : r[j]; });
+    return o;
+  });
+}
+function toRow_(name, o) { return SH[name].map(function (k) { return o[k] === undefined || o[k] === null ? '' : o[k]; }); }
+function fmtDate_(d) { return Utilities.formatDate(d, 'Asia/Bangkok', 'yyyy-MM-dd'); }
+function now_() { return Utilities.formatDate(new Date(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss"); }
+function num_(v) { const n = parseFloat(String(v === undefined ? '' : v).replace(/[,฿\s]/g, '')); return isFinite(n) ? n : 0; }
+function str_(v, max) { return String(v === undefined || v === null ? '' : v).trim().slice(0, max || 500); }
+function log_(who, action, detail) {
+  try { sheet_('Log').appendRow([now_(), who, action, str_(typeof detail === 'string' ? detail : JSON.stringify(detail), 1000)]); } catch (e) {}
+}
+
+// ---------------- PIN / สิทธิ์ ----------------
+let CURRENT_ = null;
+function pins_() {
+  const cache = CacheService.getScriptCache();
+  const c = cache.get('pins_v1');
+  if (c) return JSON.parse(c);
+  const m = {};
+  rows_('PIN').forEach(function (r) { const p = str_(r.pin); if (p) m[p] = { name: str_(r.name), team: str_(r.team) }; });
+  cache.put('pins_v1', JSON.stringify(m), 300);
+  return m;
+}
+function auth_(pin) {
+  pin = str_(pin);
+  const cache = CacheService.getScriptCache();
+  const fails = num_(cache.get('fail_all'));
+  if (fails > 30) throw new Error('ใส่ PIN ผิดหลายครั้ง กรุณารอ 10 นาที');
+  const u = pin && pins_()[pin];
+  if (!u) { cache.put('fail_all', String(fails + 1), 600); throw new Error('PIN ไม่ถูกต้อง'); }
+  return u;
+}
+function need_(u, teams) { if (teams && teams.indexOf(u.team) < 0 && u.team !== 'admin') throw new Error('ไม่มีสิทธิ์ทำรายการนี้'); }
+function clearPinCache() { CacheService.getScriptCache().remove('pins_v1'); }
+
+// ---------------- ข้อมูลหลัก ----------------
+function pages_() {
+  return rows_('Pages').filter(function (p) { return String(p.active).toUpperCase() !== 'FALSE'; }).map(function (p) {
+    return { page_id: str_(p.page_id), page_name: str_(p.page_name), short: str_(p.short) || str_(p.page_name), ad_account_id: str_(p.ad_account_id).replace(/^act_/, '') };
+  });
+}
+function contentOut_(r) {
+  let brief = {};
+  try { brief = r.brief ? JSON.parse(r.brief) : {}; } catch (e) {}
+  return {
+    code: str_(r.code), created_at: str_(r.created_at), date: str_(r.date), page_id: str_(r.page_id), type: str_(r.type),
+    title: str_(r.title), product: str_(r.product), url: str_(r.url), post_id: str_(r.post_id), by: str_(r.by), note: str_(r.note),
+    status: str_(r.status) || 'รอยิงแอด', ad_ids: str_(r.ad_ids), pick: String(r.pick).toUpperCase() === 'TRUE', brief: brief,
+    source: str_(r.source), updated_at: str_(r.updated_at), updated_by: str_(r.updated_by)
+  };
+}
+// สร้างตัวจับคู่ แอด → รหัสคอนเทนต์ (จาก Ad ID ที่ผูกไว้ / Post ID ของแอด / รหัสในชื่อแอด)
+function matcher_(contents) {
+  const byAd = {}, byPost = {}, codes = {};
+  contents.forEach(function (c) {
+    codes[c.code.toUpperCase()] = c.code;
+    c.ad_ids.split(/[\s,]+/).filter(String).forEach(function (a) { byAd[a] = c.code; });
+    if (c.post_id) {
+      byPost[c.post_id] = c.code;
+      const tail = c.post_id.split('_').pop();
+      if (tail) byPost[tail] = c.code;
+    }
+  });
+  return function (adId, adName, storyId) {
+    if (adId && byAd[adId]) return byAd[adId];
+    if (storyId) {
+      if (byPost[storyId]) return byPost[storyId];
+      const t = String(storyId).split('_').pop();
+      if (byPost[t]) return byPost[t];
+    }
+    const m = String(adName || '').toUpperCase().match(/C\d{4}-\d{3}/);
+    if (m && codes[m[0]]) return codes[m[0]];
+    return '';
+  };
+}
+
+function bootstrap(fromMonth) {
+  const contents = rows_('Contents').map(contentOut_);
+  const match = matcher_(contents);
+  fromMonth = str_(fromMonth) || '0000-00';
+  // รวมผลแอดเป็นรายเดือน ต่อ (เดือน, เพจ, รหัสคอนเทนต์)
+  const agg = {};
+  rows_('AdStats').forEach(function (r) {
+    const month = str_(r.month) || str_(r.date).slice(0, 7);
+    if (month < fromMonth) return;
+    const code = str_(r.code) || match(str_(r.ad_id), r.ad_name, str_(r.story_id));
+    const k = month + '|' + str_(r.page_id) + '|' + code;
+    const a = agg[k] || (agg[k] = { month: month, page_id: str_(r.page_id), code: code, spend: 0, msgs: 0, bookings: 0, ads: {} });
+    a.spend += num_(r.spend); a.msgs += num_(r.msgs); a.bookings += num_(r.bookings);
+    if (r.ad_id) a.ads[str_(r.ad_id)] = 1;
+  });
+  const stats = Object.keys(agg).map(function (k) { const a = agg[k]; a.ads = Object.keys(a.ads).length; a.spend = Math.round(a.spend * 100) / 100; return a; });
+  const audiences = rows_('Audiences').map(function (a) { return { ad_account_id: str_(a.ad_account_id), id: str_(a.id), name: str_(a.name), kind: str_(a.kind) }; });
+  const props = PropertiesService.getScriptProperties();
+  return {
+    me: CURRENT_, pages: pages_(), contents: contents, stats: stats, audiences: audiences, statuses: STATUSES,
+    lastSync: props.getProperty('LAST_SYNC') || '', lastSyncNote: props.getProperty('LAST_SYNC_NOTE') || ''
+  };
+}
+
+function nextCode_(date, existing) {
+  const ym = date.slice(2, 4) + date.slice(5, 7);
+  let max = 0;
+  existing.forEach(function (c) { const m = String(c).match(/^C(\d{4})-(\d{3})$/); if (m && m[1] === ym) max = Math.max(max, +m[2]); });
+  return 'C' + ym + '-' + ('00' + (max + 1)).slice(-3);
+}
+
+function cleanContent_(o) {
+  const date = str_(o.date, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('วันที่ไม่ถูกต้อง');
+  const pid = str_(o.page_id);
+  if (!pages_().some(function (p) { return p.page_id === pid; })) throw new Error('ไม่พบเพจนี้ในระบบ');
+  const title = str_(o.title, 300);
+  if (!title) throw new Error('กรุณาใส่หัวข้อคอนเทนต์');
+  const url = str_(o.url, 500);
+  return {
+    date: date, page_id: pid, type: str_(o.type, 30), title: title, product: str_(o.product, 100),
+    url: /^https:\/\//i.test(url) ? url : '', post_id: str_(o.post_id, 60).replace(/[^\d_]/g, ''), by: str_(o.by, 60), note: str_(o.note, 1000)
+  };
+}
+
+function saveContent(o, source) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const s = sheet_('Contents'), all = rows_('Contents'), c = cleanContent_(o || {});
+    const who = CURRENT_ ? CURRENT_.name : 'AI';
+    if (o.code) {
+      const r = all.filter(function (x) { return str_(x.code) === str_(o.code); })[0];
+      if (!r) throw new Error('ไม่พบคอนเทนต์ ' + o.code);
+      const upd = Object.assign({}, r, c, { updated_at: now_(), updated_by: who });
+      s.getRange(r._row, 1, 1, SH.Contents.length).setValues([toRow_('Contents', upd)]);
+      log_(who, 'แก้คอนเทนต์', o.code);
+      return contentOut_(upd);
+    }
+    if (c.post_id) {
+      const dup = all.filter(function (x) { return str_(x.post_id) === c.post_id; })[0];
+      if (dup) return Object.assign(contentOut_(dup), { duplicate: true });
+    }
+    const row = Object.assign({}, c, {
+      code: nextCode_(c.date, all.map(function (x) { return x.code; })), created_at: now_(), status: 'รอยิงแอด',
+      ad_ids: '', pick: 'FALSE', brief: '', source: source || 'manual', by: c.by || who, updated_at: now_(), updated_by: who
+    });
+    s.appendRow(toRow_('Contents', row));
+    log_(who, 'เพิ่มคอนเทนต์', row.code);
+    return contentOut_(row);
+  } finally { lock.releaseLock(); }
+}
+
+function deleteContent(code) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const r = rows_('Contents').filter(function (x) { return str_(x.code) === str_(code); })[0];
+    if (!r) return true;
+    sheet_('Contents').deleteRow(r._row);
+    log_(CURRENT_ ? CURRENT_.name : 'AI', 'ลบคอนเทนต์', code);
+    return true;
+  } finally { lock.releaseLock(); }
+}
+
+// แก้ส่วนของทีมแอด: ad_ids, status, pick, brief
+function updateAd(code, patch) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    patch = patch || {};
+    const r = rows_('Contents').filter(function (x) { return str_(x.code) === str_(code); })[0];
+    if (!r) throw new Error('ไม่พบคอนเทนต์ ' + code);
+    const u = Object.assign({}, r);
+    if (patch.ad_ids !== undefined) u.ad_ids = str_(patch.ad_ids, 400).replace(/[^\d,\s]/g, '').split(/[\s,]+/).filter(String).join(',');
+    if (patch.status !== undefined) { if (STATUSES.indexOf(patch.status) < 0) throw new Error('สถานะไม่ถูกต้อง'); u.status = patch.status; }
+    if (patch.pick !== undefined) {
+      u.pick = patch.pick ? 'TRUE' : 'FALSE';
+      if (patch.pick && (u.status === 'รอยิงแอด' || !u.status) && patch.status === undefined) u.status = 'เลือกยิงแล้ว';
+      if (!patch.pick && u.status === 'เลือกยิงแล้ว' && patch.status === undefined) u.status = 'รอยิงแอด';
+    }
+    if (patch.brief !== undefined) {
+      const b = patch.brief || {};
+      u.brief = JSON.stringify({
+        objective: str_(b.objective, 60), budget: num_(b.budget), days: num_(b.days), audience_id: str_(b.audience_id, 40),
+        audience_name: str_(b.audience_name, 200), new_audience: !!b.new_audience, audience_note: str_(b.audience_note, 500),
+        placement: str_(b.placement, 100), note: str_(b.note, 1000), by: CURRENT_ ? CURRENT_.name : 'AI', at: now_()
+      });
+    }
+    u.updated_at = now_(); u.updated_by = CURRENT_ ? CURRENT_.name : 'AI';
+    sheet_('Contents').getRange(r._row, 1, 1, SH.Contents.length).setValues([toRow_('Contents', u)]);
+    log_(u.updated_by, 'แก้ข้อมูลแอด', code + ' ' + JSON.stringify(patch).slice(0, 300));
+    return contentOut_(u);
+  } finally { lock.releaseLock(); }
+}
+
+// ---------------- ผลแอด: กรอกเอง / CSV / Meta ----------------
+function upsertStats_(list) {
+  const s = sheet_('AdStats'), h = SH.AdStats;
+  const n = s.getLastRow() - 1;
+  const data = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
+  const idx = {};
+  data.forEach(function (r, i) { idx[String(r[0])] = i; });
+  let added = 0, changed = 0;
+  list.forEach(function (o) {
+    o.month = o.month || String(o.date).slice(0, 7);
+    o.updated_at = now_();
+    const row = toRow_('AdStats', o);
+    if (idx[o.key] !== undefined) { data[idx[o.key]] = row; changed++; }
+    else { idx[o.key] = data.length; data.push(row); added++; }
+  });
+  if (data.length) s.getRange(2, 1, data.length, h.length).setValues(data);
+  return { added: added, changed: changed };
+}
+
+function saveManualStat(code, month, v) {
+  if (!/^\d{4}-\d{2}$/.test(str_(month))) throw new Error('เดือนไม่ถูกต้อง');
+  const c = rows_('Contents').filter(function (x) { return str_(x.code) === str_(code); })[0];
+  if (!c) throw new Error('ไม่พบคอนเทนต์ ' + code);
+  const page = pages_().filter(function (p) { return p.page_id === str_(c.page_id); })[0] || {};
+  v = v || {};
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const r = upsertStats_([{
+      key: 'manual|' + code + '|' + month, date: month + '-01', month: month, ad_account_id: page.ad_account_id || '',
+      page_id: str_(c.page_id), ad_id: '', ad_name: 'กรอกเอง', story_id: '', code: str_(code),
+      spend: num_(v.spend), msgs: num_(v.msgs), bookings: num_(v.bookings), source: 'manual'
+    }]);
+    log_(CURRENT_.name, 'กรอกผลแอด', code + ' ' + month);
+    return r;
+  } finally { lock.releaseLock(); }
+}
+
+// rows: [{date|month, ad_id, ad_name, account?, spend, msgs, bookings}] จาก CSV ของ Ads Manager
+function importStats(rows) {
+  if (!Array.isArray(rows) || !rows.length) throw new Error('ไม่มีข้อมูล');
+  if (rows.length > 5000) throw new Error('ไฟล์ใหญ่เกิน 5,000 แถว แบ่งไฟล์ก่อน');
+  const contents = rows_('Contents').map(contentOut_), match = matcher_(contents);
+  const pageOf = {}; contents.forEach(function (c) { pageOf[c.code] = c.page_id; });
+  const pageByAcc = {}; pages_().forEach(function (p) { pageByAcc[p.ad_account_id] = p.page_id; });
+  const list = [], skipped = [];
+  rows.forEach(function (r) {
+    let date = str_(r.date, 10);
+    if (/^\d{4}-\d{2}$/.test(date)) date += '-01';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { skipped.push(r.ad_name || r.ad_id); return; }
+    const adId = str_(r.ad_id).replace(/\D/g, ''), code = match(adId, r.ad_name, '');
+    const acc = str_(r.account).replace(/\D/g, '');
+    const pid = code ? pageOf[code] : (pageByAcc[acc] || '');
+    if (!adId && !code) { skipped.push(r.ad_name || '?'); return; }
+    list.push({
+      key: (adId || 'csv-' + code) + '|' + date, date: date, ad_account_id: acc, page_id: pid, ad_id: adId, ad_name: str_(r.ad_name, 200),
+      story_id: '', code: code, spend: num_(r.spend), msgs: num_(r.msgs), bookings: num_(r.bookings), source: 'csv'
+    });
+  });
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const res = upsertStats_(list);
+    log_(CURRENT_.name, 'นำเข้า CSV', res);
+    return { added: res.added, changed: res.changed, matched: list.filter(function (x) { return x.code; }).length, skipped: skipped.slice(0, 20), skippedCount: skipped.length };
+  } finally { lock.releaseLock(); }
+}
+
+// ---------------- ดึงผลแอดจาก Meta (ทาง B) ----------------
+function graph_(path, params) {
+  const token = PropertiesService.getScriptProperties().getProperty('META_TOKEN');
+  if (!token) throw new Error('ยังไม่ได้ตั้งค่า META_TOKEN');
+  const q = Object.keys(params || {}).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  let url = 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + path + (q ? '?' + q : '');
+  const out = [];
+  for (let guard = 0; url && guard < 50; guard++) {
+    const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+    const body = JSON.parse(res.getContentText() || '{}');
+    if (body.error) throw new Error('Meta: ' + body.error.message);
+    if (!body.data) return body;
+    Array.prototype.push.apply(out, body.data);
+    url = body.paging && body.paging.next;
+  }
+  return out;
+}
+function pick_(list, types) {
+  if (!list) return 0;
+  for (let i = 0; i < types.length; i++) {
+    const a = list.filter(function (x) { return x.action_type === types[i]; })[0];
+    if (a) return num_(a.value);
+  }
+  return 0;
+}
+
+/** ดึงผลแอดย้อนหลัง N วัน ทุกบัญชีโฆษณาในแท็บ Pages (เรียกจากตัวตั้งเวลา หรือปุ่มในเว็บ) */
+function syncMeta(days) {
+  days = Math.min(Math.max(num_(days) || 3, 1), 90);
+  const until = new Date(), since = new Date(Date.now() - (days - 1) * 86400000);
+  const range = JSON.stringify({ since: fmtDate_(since), until: fmtDate_(until) });
+  const notes = [], list = [], audRows = [];
+  pages_().forEach(function (p) {
+    if (!p.ad_account_id) return;
+    try {
+      const ins = graph_('act_' + p.ad_account_id + '/insights', {
+        level: 'ad', time_increment: 1, time_range: range, limit: 500,
+        fields: 'ad_id,ad_name,date_start,spend,actions,action_values', action_attribution_windows: '["7d_click","1d_view"]'
+      });
+      // Post ID ของแต่ละแอด (ไว้จับคู่กับคอนเทนต์อัตโนมัติ)
+      const ids = Object.keys(ins.reduce(function (m, r) { m[r.ad_id] = 1; return m; }, {}));
+      const story = {};
+      for (let i = 0; i < ids.length; i += 50) {
+        const r = graph_('', { ids: ids.slice(i, i + 50).join(','), fields: 'creative{effective_object_story_id}' });
+        Object.keys(r || {}).forEach(function (k) { story[k] = r[k].creative && r[k].creative.effective_object_story_id || ''; });
+      }
+      ins.forEach(function (r) {
+        list.push({
+          key: r.ad_id + '|' + r.date_start, date: r.date_start, ad_account_id: p.ad_account_id, page_id: p.page_id,
+          ad_id: r.ad_id, ad_name: str_(r.ad_name, 200), story_id: story[r.ad_id] || '', code: '',
+          spend: num_(r.spend), msgs: pick_(r.actions, MSG_ACTION_TYPES), bookings: pick_(r.action_values, BOOKING_ACTION_TYPES), source: 'meta'
+        });
+      });
+      // กลุ่มเป้าหมายที่มีอยู่ (ให้ทีมแอดเลือกในบรีฟ)
+      graph_('act_' + p.ad_account_id + '/saved_audiences', { fields: 'id,name', limit: 200 }).forEach(function (a) { audRows.push([p.ad_account_id, a.id, a.name, 'saved', now_()]); });
+      graph_('act_' + p.ad_account_id + '/customaudiences', { fields: 'id,name', limit: 200 }).forEach(function (a) { audRows.push([p.ad_account_id, a.id, a.name, 'custom', now_()]); });
+    } catch (e) { notes.push(p.short + ': ' + e.message); }
+  });
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  try {
+    // ใส่รหัสคอนเทนต์ + ผูก Ad ID กลับเข้าคอนเทนต์อัตโนมัติ
+    const contents = rows_('Contents').map(contentOut_), match = matcher_(contents);
+    const link = {};
+    list.forEach(function (x) { x.code = match(x.ad_id, x.ad_name, x.story_id); if (x.code) (link[x.code] = link[x.code] || {})[x.ad_id] = x.spend > 0 || (link[x.code][x.ad_id] || false); });
+    const res = upsertStats_(list);
+    const cs = sheet_('Contents'), crow = rows_('Contents');
+    crow.forEach(function (r) {
+      const l = link[str_(r.code)]; if (!l) return;
+      const have = str_(r.ad_ids).split(',').filter(String), add = Object.keys(l).filter(function (a) { return have.indexOf(a) < 0; });
+      const live = Object.keys(l).some(function (a) { return l[a]; });
+      const st = str_(r.status) || 'รอยิงแอด';
+      const newSt = live && (st === 'รอยิงแอด' || st === 'เลือกยิงแล้ว') ? 'กำลังยิง' : st;
+      if (!add.length && newSt === st) return;
+      r.ad_ids = have.concat(add).join(','); r.status = newSt; r.updated_at = now_(); r.updated_by = 'ดึงจาก Meta';
+      cs.getRange(r._row, 1, 1, SH.Contents.length).setValues([toRow_('Contents', r)]);
+    });
+    if (audRows.length) {
+      const as = sheet_('Audiences');
+      if (as.getLastRow() > 1) as.getRange(2, 1, as.getLastRow() - 1, SH.Audiences.length).clearContent();
+      as.getRange(2, 1, audRows.length, SH.Audiences.length).setValues(audRows);
+    }
+    const props = PropertiesService.getScriptProperties();
+    props.setProperty('LAST_SYNC', now_());
+    props.setProperty('LAST_SYNC_NOTE', notes.join(' | ').slice(0, 900));
+    log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'ดึง Meta', { days: days, rows: list.length, added: res.added, notes: notes.length });
+    return { rows: list.length, added: res.added, changed: res.changed, notes: notes };
+  } finally { lock.releaseLock(); }
+}
+function nightlySync() { syncMeta(3); }
+function backfill90() { syncMeta(90); }
+/** เรียกใช้ 1 ครั้ง: ตั้งให้ดึงผลแอดทุกคืนตอนตี 4 */
+function installNightlySync() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'nightlySync') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('nightlySync').timeBased().atHour(4).everyDays(1).inTimezone('Asia/Bangkok').create();
+}
+
+// ---------------- API ----------------
+const API_ = {
+  me:             { teams: null, fn: function () { return CURRENT_; } },
+  bootstrap:      { teams: null, fn: bootstrap },
+  saveContent:    { teams: ['content'], fn: function (o) { return saveContent(o, 'manual'); } },
+  deleteContent:  { teams: ['content'], fn: deleteContent },
+  updateAd:       { teams: ['content', 'ads'], fn: function (code, patch) {
+                      // ทีมคอนเทนต์ติ๊กเลือก/ใส่บรีฟได้ แต่แก้ Ad ID/สถานะไม่ได้
+                      if (CURRENT_.team === 'content') { patch = { pick: patch.pick, brief: patch.brief }; if (patch.pick === undefined) delete patch.pick; if (patch.brief === undefined) delete patch.brief; }
+                      return updateAd(code, patch); } },
+  saveManualStat: { teams: ['ads'], fn: saveManualStat },
+  importStats:    { teams: ['ads'], fn: importStats },
+  syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } }
+};
+// ช่องสำหรับ AI (Codex / Claude Code) ใช้ AI_KEY แทน PIN
+const AI_API_ = {
+  pages:        function () { return pages_(); },
+  logContent:   function (o) { return saveContent(o, 'ai'); },
+  findContent:  function (q) {
+    q = str_(q).toLowerCase();
+    return rows_('Contents').map(contentOut_).filter(function (c) { return !q || [c.code, c.title, c.post_id, c.ad_ids].join(' ').toLowerCase().indexOf(q) >= 0; }).slice(-50);
+  },
+  pickedForAds: function () { return rows_('Contents').map(contentOut_).filter(function (c) { return c.pick && c.status === 'เลือกยิงแล้ว'; }); },
+  audiences:    function (acc) { return rows_('Audiences').map(function (a) { return { ad_account_id: str_(a.ad_account_id), id: str_(a.id), name: str_(a.name), kind: str_(a.kind) }; }).filter(function (a) { return !acc || a.ad_account_id === str_(acc); }); },
+  setAd:        function (code, patch) { patch = patch || {}; return updateAd(code, { ad_ids: patch.ad_ids, status: patch.status }); }
+};
+
+function doPost(e) {
+  let out;
+  try {
+    const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (req.key !== undefined) {
+      const key = PropertiesService.getScriptProperties().getProperty('AI_KEY');
+      if (!key || str_(req.key) !== key) throw new Error('AI key ไม่ถูกต้อง');
+      const f = AI_API_[req.action];
+      if (!f) throw new Error('ไม่รู้จักคำสั่ง ' + req.action + ' (ใช้ได้: ' + Object.keys(AI_API_).join(', ') + ')');
+      CURRENT_ = { name: 'AI', team: 'ai' };
+      out = { ok: true, data: f.apply(null, req.args || []) };
+    } else {
+      const a = API_[req.action];
+      if (!a) throw new Error('ไม่รู้จักคำสั่ง ' + req.action);
+      CURRENT_ = auth_(req.pin);
+      need_(CURRENT_, a.teams);
+      out = { ok: true, data: a.fn.apply(null, req.args || []) };
+    }
+  } catch (err) {
+    out = { ok: false, error: String(err && err.message || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, app: APP + ' API' })).setMimeType(ContentService.MimeType.JSON);
+}
