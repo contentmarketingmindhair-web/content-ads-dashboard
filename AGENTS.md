@@ -31,5 +31,5 @@
 
 ## โค้ดในรีโป
 - หน้าเว็บ: `index.html`, `app.js`, `style.css`, `config.js` (HTML/JS ล้วน ไม่มี build)
-- หลังบ้าน: `backend/Code.gs` (วางใน Apps Script ของ Sheet "Content Ads Dashboard")
+- หลังบ้าน: `backend/Code.gs` (วางใน Apps Script ของ Sheet "WebMarketing")
 - แผน: `docs/WORKFLOW.md`
