@@ -356,17 +356,36 @@ function renderContent() {
   if (cView === 'cal') renderCal(base);
   const list = base.filter(c => selDay ? c.date === selDay : (!m || (c.date || '').startsWith(m)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.code.localeCompare(a.code));
-  $('#cListTitle').textContent = selDay ? `คอนเทนต์วันที่ ${dLabel(selDay)} (${fmt(list.length)})` : `รายการคอนเทนต์ (${fmt(list.length)})`;
   $('#cDayClear').hidden = !selDay;
-  $('#cList').innerHTML = list.length ? `<div class="clist">${
-    list.map(c => `<article class="citem">${thumb(c)}
+  // ดูทุกสาขา: รวมคอนเทนต์ที่ข้อความบรรทัดแรกเหมือนกัน (ลงหลายเพจ) เป็นการ์ดเดียว
+  $('#cSameL').hidden = !!pg;
+  const same = !pg && $('#cSame').checked, groups = [], gi = {};
+  for (const c of list) {
+    const k = same && normTitle(c.title);
+    if (k && gi[k] !== undefined) groups[gi[k]].push(c);
+    else { if (k) gi[k] = groups.length; groups.push([c]); }
+  }
+  $('#cListTitle').textContent = (selDay ? `คอนเทนต์วันที่ ${dLabel(selDay)}` : 'รายการคอนเทนต์') + ` (${fmt(groups.length)}${groups.length !== list.length ? ` คอนเทนต์ จาก ${fmt(list.length)} โพสต์` : ''})`;
+  const acts = c => `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
+  const one = c => `<article class="citem">${thumb(c)}
       <div class="cmeta"><span class="code">${esc(c.code)}</span><span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
       <div class="ctitle">${rowLink(c)}</div>
-      <div class="cfoot"><span class="cact"><button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button></span></div>
-    </article>`).join('')
-  }</div>` : `<div class="empty">${selDay ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
+      <div class="cfoot"><span class="cact">${acts(c)}</span></div>
+    </article>`;
+  const many = g => {
+    const c = g.find(x => x.thumb) || g[0], days = [...new Set(g.map(x => x.date))].sort();
+    return `<article class="citem">${thumb(c)}
+      <div class="cmeta"><span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
+      <div class="ctitle">${rowLink(c)}</div>
+      <details class="cmore"><summary>${esc([...new Set(g.map(x => pname(x.page_id)))].join(', '))}</summary>
+        ${g.map(x => `<div class="crow"><span class="code">${esc(x.code)}</span><span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${stTag(x.status)}${x.post_id ? (x.url ? `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
+      </details>
+    </article>`;
+  };
+  $('#cList').innerHTML = list.length ? `<div class="clist">${groups.map(g => g.length > 1 ? many(g) : one(g[0])).join('')}</div>`
+    : `<div class="empty">${selDay ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
 }
-$('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = ''; renderContent(); }; $('#cPage').onchange = renderContent;
+$('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = ''; renderContent(); }; $('#cPage').onchange = $('#cSame').onchange = renderContent;
 $('#cList').addEventListener('click', async e => {
   const ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]'), br = e.target.closest('[data-brief]');
   if (br) openBrief(br.dataset.brief);
@@ -558,11 +577,12 @@ async function loadReport(force) {
   rBusy = false;
 }
 // ข้อความบรรทัดแรกของโพสต์ (ไม่นับชื่อแอดที่ Meta ตั้งให้อัตโนมัติ หรือโพสต์ที่ไม่มีข้อความ)
-function sameKey(cid) {
-  const t = String((R.codes[cid] || {}).title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+function normTitle(title) {
+  const t = String(title || '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (t.length < 8 || /^โฆษณา|^\(ไม่มีข้อความ\)|^new .* ad\b/.test(t)) return '';
   return 'T:' + t;
 }
+function sameKey(cid) { return normTitle((R.codes[cid] || {}).title); }
 function renderReport() {
   if (!R) return;
   const ms = rMonths(), f = $('#rFrom').value, t = $('#rTo').value;
