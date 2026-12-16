@@ -699,7 +699,8 @@ function postOne_(pid, kind, media, message, at) {
   const token = pageToken_(pid), sched = at ? { published: 'false', scheduled_publish_time: String(at) } : {};
   if (kind === 'รูปภาพ') {
     const r = graphPost_(pid + '/photos', Object.assign({ source: media[0].blob(), message: message }, sched), token);
-    return { post_id: str_(r.post_id), media_id: str_(r.id) };
+    // โพสต์ตั้งเวลา Facebook ไม่ส่ง post_id กลับ แต่รหัสโพสต์คือ <page_id>_<photo_id>
+    return { post_id: str_(r.post_id) || (r.id ? pid + '_' + r.id : ''), media_id: str_(r.id) };
   }
   if (kind === 'อัลบั้ม') {
     const ids = media.map(function (m) {
