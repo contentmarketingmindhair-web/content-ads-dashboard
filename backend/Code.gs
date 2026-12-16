@@ -150,7 +150,7 @@ function contentOut_(r) {
     code: str_(r.code), created_at: str_(r.created_at), date: str_(r.date), page_id: str_(r.page_id), type: str_(r.type),
     title: str_(r.title), product: str_(r.product), url: str_(r.url), post_id: str_(r.post_id), by: str_(r.by), note: str_(r.note),
     status: str_(r.status) || 'รอยิงแอด', ad_ids: str_(r.ad_ids), pick: String(r.pick).toUpperCase() === 'TRUE', brief: brief,
-    source: str_(r.source), updated_at: str_(r.updated_at), updated_by: str_(r.updated_by), thumb: str_(r.thumb, 2000), ihash: str_(r.ihash, 32)
+    source: str_(r.source), updated_at: str_(r.updated_at), updated_by: str_(r.updated_by), thumb: str_(r.thumb, 2000), ihash: str_(r.ihash, 64)
   };
 }
 // สร้างตัวจับคู่ แอด → รหัสคอนเทนต์ (จาก Ad ID ที่ผูกไว้ / Post ID ของแอด / รหัสในชื่อแอด)
@@ -950,7 +950,7 @@ function adReport(from, to, posted) {
     if (!dates[k] && str_(p.created)) dates[k] = ymd_(p.created);
     if (!codes[k] && str_(p.status) === 'ok') codes[k] = { code: '', title: str_(p.title, 200) || adName[k] || '', url: str_(p.url, 500) };
     if (!imgs[k] && /^https:/.test(str_(p.picture))) imgs[k] = str_(p.picture, 2000);
-    if (!hashes[k] && str_(p.ihash)) hashes[k] = str_(p.ihash, 32);
+    if (!hashes[k] && str_(p.ihash)) hashes[k] = str_(p.ihash, 64);
   });
   Object.keys(adName).forEach(function (k) { if (!codes[k] && adName[k]) codes[k] = { code: '', title: adName[k], url: '' }; });
   rows.forEach(function (r) { r.posted = dates[r.cid] || ''; });
@@ -970,10 +970,10 @@ function adReport(from, to, posted) {
   return { from: from, to: to, min: min, max: max, rows: rows, imgs: imgs, codes: codes, hashes: hashes, posted: !!posted, unknown: unknown, updated: props.getProperty('LAST_SYNC') || '' };
 }
 
-/** รหัสรูป (perceptual hash) ที่เบราว์เซอร์คำนวณจากรูปโพสต์ ใช้รวมคอนเทนต์ที่หน้าตาเหมือนกัน  list = [{id: post_id, h: '16 hex'}] */
+/** รหัสรูป (perceptual hash) ที่เบราว์เซอร์คำนวณจากรูปโพสต์ ใช้รวมคอนเทนต์ที่หน้าตาเหมือนกัน  list = [{id: post_id, h: '64 hex'}] */
 function saveHashes(list) {
   const want = {};
-  (list || []).slice(0, 2000).forEach(function (x) { const id = str_(x && x.id, 100), h = str_(x && x.h, 32); if (id && /^[0-9a-f]{16}$/.test(h)) want[id] = h; });
+  (list || []).slice(0, 2000).forEach(function (x) { const id = str_(x && x.id, 100), h = str_(x && x.h, 64); if (id && /^[0-9a-f]{64}$/.test(h)) want[id] = h; });
   if (!Object.keys(want).length) return { saved: 0 };
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   let saved = 0;

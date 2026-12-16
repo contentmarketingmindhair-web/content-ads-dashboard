@@ -56,29 +56,36 @@ async function load() {
 function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
 
 /* ---------------- รหัสรูป: ใช้รวมคอนเทนต์ที่รูปเหมือนกัน (ลงหลายเพจ) ----------------
-   ย่อรูปเหลือ 9x8 แล้วเทียบความสว่างช่องติดกัน (dHash 64 บิต) รูปเดียวกันที่ Facebook บีบอัดต่างกันยังได้ค่าใกล้กัน
+   ย่อรูปเหลือ 17x16 แล้วเทียบความสว่างช่องติดกัน (dHash 256 บิต) รูปเดียวกันที่ Facebook บีบอัดต่างกันยังได้ค่าใกล้กัน
+   ทดสอบกับโพสต์จริง 564 โพสต์: รูปเดียวกัน (รวมแบบที่ต่างกันแค่ที่อยู่สาขาบนรูป) ห่างกัน 0-17 บิต รูปคนละรูปห่าง 38 บิตขึ้นไป
    คำนวณในเบราว์เซอร์ครั้งเดียว แล้วเก็บในเครื่องและส่งเก็บหลังบ้าน */
-const IH_KEY = 'cad_ihash_v1', IH_DIST = 10;
+const IH_KEY = 'cad_ihash_v3', IH_DIST = 20, IH_W = 16;
 let IH = {}; try { IH = JSON.parse(store.get(IH_KEY) || '{}') || {}; } catch { IH = {}; }
 const ihFail = new Set(), ihBusy = new Set();
 let ihTimer = null, ihSend = [];
 async function imgHash(url) {
   const blob = await (await fetch(url)).blob(), bm = await createImageBitmap(blob);
-  const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(9, 8) : Object.assign(document.createElement('canvas'), {width: 9, height: 8});
-  const x = cv.getContext('2d'); x.drawImage(bm, 0, 0, 9, 8);
-  const d = x.getImageData(0, 0, 9, 8).data; let hex = '';
-  for (let y = 0; y < 8; y++) {
-    let byte = 0;
-    for (let i = 0; i < 8; i++) {
-      const p = (y * 9 + i) * 4, q = p + 4;
-      byte = byte << 1 | ((d[p] * .3 + d[p + 1] * .59 + d[p + 2] * .11) > (d[q] * .3 + d[q + 1] * .59 + d[q + 2] * .11) ? 1 : 0);
+  // วาดใหญ่ก่อน (ช่องละ 8x8 พิกเซล) แล้วเฉลี่ยความสว่างทั้งช่อง ค่าจึงไม่แกว่งตามขนาดหรือคุณภาพไฟล์
+  const S = 8, W = IH_W + 1, cw = W * S, ch = IH_W * S;
+  const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(cw, ch) : Object.assign(document.createElement('canvas'), {width: cw, height: ch});
+  const x = cv.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bm, 0, 0, cw, ch);
+  const d = x.getImageData(0, 0, cw, ch).data, g = new Float32Array(W * IH_W);
+  for (let py = 0; py < ch; py++) for (let px = 0; px < cw; px++) {
+    const o = (py * cw + px) * 4;
+    g[((py / S) | 0) * W + ((px / S) | 0)] += d[o] * .3 + d[o + 1] * .59 + d[o + 2] * .11;
+  }
+  let hex = '';
+  for (let y = 0; y < IH_W; y++) {
+    for (let i = 0; i < IH_W; i += 4) {
+      let nib = 0;
+      for (let j = i; j < i + 4; j++) nib = nib << 1 | (g[y * W + j] > g[y * W + j + 1] ? 1 : 0);
+      hex += nib.toString(16);
     }
-    hex += byte.toString(16).padStart(2, '0');
   }
   return hex;
 }
-const ham = (a, b) => { let n = 0; for (let i = 0; i < 16; i += 2) { let v = parseInt(a.slice(i, i + 2), 16) ^ parseInt(b.slice(i, i + 2), 16); while (v) { n += v & 1; v >>= 1; } } return n; };
-function seedHashes(list) { for (const [id, h] of list) if (id && h && !IH[id]) IH[id] = h; }
+const ham = (a, b) => { if (a.length !== b.length) return 999; let n = 0; for (let i = 0; i < a.length; i++) { let v = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (v) { n += v & 1; v >>= 1; } } return n; };
+function seedHashes(list) { for (const [id, h] of list) if (id && h && h.length === IH_W * IH_W / 4 && !IH[id]) IH[id] = h; }
 /** คำนวณรหัสรูปที่ยังไม่มี (ทีละ 6 รูป) เสร็จแล้วเรียก done เพื่อวาดใหม่ */
 function ensureHashes(items, done) {
   const todo = items.filter(x => x.id && x.url && !IH[x.id] && !ihFail.has(x.id) && !ihBusy.has(x.id));
