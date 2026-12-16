@@ -815,17 +815,25 @@ function ymd_(v) {
 function adReport(from, to) {
   const contents = rows_('Contents').map(contentOut_), match = matcher_(contents);
   const names = {}; pages_().forEach(function (p) { names[p.page_id] = p.short; });
-  const stats = rows_('AdStats');
+  // แท็บ AdStats ใหญ่ (หลายหมื่นแถว) อ่านคอลัมน์วันที่ก่อน แล้วอ่านเฉพาะช่วงแถวที่อยู่ในช่วงวันที่
+  const sh = sheet_('AdStats'), H = SH.AdStats, n = sh.getLastRow() - 1;
+  const dcol = n > 0 ? sh.getRange(2, H.indexOf('date') + 1, n, 1).getValues() : [];
   from = ymd_(from); to = ymd_(to);
   let min = '', max = '';
-  const ds = stats.map(function (r) { const d = ymd_(r.date); if (d) { if (!min || d < min) min = d; if (d > max) max = d; } return d; });
+  const ds = dcol.map(function (r) { const d = ymd_(r[0]); if (d) { if (!min || d < min) min = d; if (d > max) max = d; } return d; });
   if (!from && !to && max) {  // ไม่ระบุช่วง: ใช้เดือนล่าสุดที่มีข้อมูล
     const y = +max.slice(0, 4), m = +max.slice(5, 7);
     from = max.slice(0, 8) + '01'; to = max.slice(0, 8) + ('0' + new Date(y, m, 0).getDate()).slice(-2);
   }
+  let lo = -1, hi = -1;
+  ds.forEach(function (d, i) { if (d && !(from && d < from) && !(to && d > to)) { if (lo < 0) lo = i; hi = i; } });
+  const stats = lo < 0 ? [] : sh.getRange(2 + lo, 1, hi - lo + 1, H.length).getValues().map(function (r) {
+    const o = {}; H.forEach(function (k, j) { o[k] = r[j]; }); return o;
+  });
+  const ds2 = ds.slice(lo, hi + 1);
   const agg = {}, adName = {};
   stats.forEach(function (r, i) {
-    const d = ds[i];
+    const d = ds2[i];
     if (!d || (from && d < from) || (to && d > to)) return;
     const adId = str_(r.ad_id), sid = str_(r.story_id), code = str_(r.code) || match(adId, r.ad_name, sid);
     const cid = code || (sid ? 'POST:' + sid : 'AD:' + adId), pid = str_(r.page_id);
