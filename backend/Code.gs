@@ -402,21 +402,30 @@ function pick_(list, types) {
 function syncMeta(days, resume) {
   days = Math.min(Math.max(num_(days) || 3, 1), 90);
   const t0 = Date.now(), props = PropertiesService.getScriptProperties();
-  const until = new Date(), since = new Date(Date.now() - (days - 1) * 86400000);
-  const range = JSON.stringify({ since: fmtDate_(since), until: fmtDate_(until) });
   const toks = tokens_();
   if (!toks.length) throw new Error('ยังไม่ได้ตั้งค่า META_TOKEN');
-  // ทำต่อจากรอบที่แล้ว (กรณีเกินเวลา 6 นาทีของ Apps Script)
+  // งานย่อย = บัญชี × ช่วงวัน (ทีละ SYNC_CHUNK_DAYS วัน) บันทึกทีละงาน ถ้าใกล้ครบ 6 นาทีให้ทำต่อรอบหน้า
+  const units = [];
+  adAccounts_().forEach(function (acc) {
+    for (let back = days - 1; back >= 0; back -= SYNC_CHUNK_DAYS) {
+      const s = fmtDate_(new Date(Date.now() - back * 86400000));
+      const u = fmtDate_(new Date(Date.now() - Math.max(back - SYNC_CHUNK_DAYS + 1, 0) * 86400000));
+      units.push({ acc: acc, since: s, until: u, first: back === days - 1 });
+    }
+  });
   const done = resume ? JSON.parse(props.getProperty('SYNC_DONE') || '[]') : [];
   const notes = resume ? JSON.parse(props.getProperty('SYNC_NOTES') || '[]') : [];
+  const dead = {};
   let rows = 0, added = 0, changed = 0, left = 0;
-  adAccounts_().forEach(function (acc) {
-    if (done.indexOf(acc.id) >= 0) return;
+  units.forEach(function (un) {
+    const key = un.acc.id + '|' + un.since;
+    if (done.indexOf(key) >= 0 || dead[un.acc.id]) return;
     if (Date.now() - t0 > SYNC_BUDGET_MS) { left++; return; }
-    const r = syncAccount_(acc, range, toks);
+    const r = syncAccount_(un.acc, JSON.stringify({ since: un.since, until: un.until }), toks, un.first);
     if (r.note) notes.push(r.note);
+    if (r.noAccess) dead[un.acc.id] = 1;
     rows += r.rows; added += r.added; changed += r.changed;
-    done.push(acc.id);
+    done.push(key);
   });
   props.setProperty('SYNC_DONE', JSON.stringify(done));
   props.setProperty('SYNC_NOTES', JSON.stringify(notes.slice(-20)));
@@ -433,11 +442,12 @@ function syncMeta(days, resume) {
   log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'ดึง Meta', { days: days, rows: rows, added: added, left: left, notes: notes.length });
   return { rows: rows, added: added, changed: changed, left: left, notes: notes };
 }
+const SYNC_CHUNK_DAYS = 3;
 const SYNC_BUDGET_MS = 4.5 * 60 * 1000;
 function continueSync() { syncMeta(num_(PropertiesService.getScriptProperties().getProperty('SYNC_DAYS')) || 3, true); }
 
 /** ดึงผลแอด 1 บัญชี แล้วบันทึกทันที (ไม่เสียงานถ้ารอบถัดไปเกินเวลา) */
-function syncAccount_(acc, range, toks) {
+function syncAccount_(acc, range, toks, withAudiences) {
   let tok = null, ins = null, lastErr = null;
   for (let t = 0; t < toks.length && !ins; t++) {
     try {
@@ -448,13 +458,17 @@ function syncAccount_(acc, range, toks) {
       tok = toks[t];
     } catch (e) { lastErr = e; }
   }
-  if (!ins) return { rows: 0, added: 0, changed: 0, note: acc.name + ': ' + (lastErr ? lastErr.message : 'เข้าไม่ได้') };
+  if (!ins) return { rows: 0, added: 0, changed: 0, noAccess: true, note: acc.name + ': ' + (lastErr ? lastErr.message : 'เข้าไม่ได้') };
   const list = [], audRows = [];
   let note = '';
   try {
     // Post ID ของแต่ละแอด (ไว้จับคู่กับคอนเทนต์อัตโนมัติ)
-    const ids = Object.keys(ins.reduce(function (m, r) { m[r.ad_id] = 1; return m; }, {}));
-    const story = {};
+    const all = Object.keys(ins.reduce(function (m, r) { m[r.ad_id] = 1; return m; }, {}));
+    // จำ Post ID ของแอดไว้ 6 ชม. ไม่ต้องถามซ้ำทุกช่วงวัน
+    const cache = CacheService.getScriptCache(), story = {};
+    const hit = cache.getAll(all.map(function (a) { return 'st_' + a; })) || {};
+    all.forEach(function (a) { if (hit['st_' + a] != null) story[a] = hit['st_' + a]; });
+    const ids = all.filter(function (a) { return story[a] == null; });
     try { for (let i = 0; i < ids.length; i += 50) {
       // (Graph v26 เลิกใช้ ?ids= แล้ว จึงกรองจากรายการแอดของบัญชีแทน)
       graph_('act_' + acc.id + '/ads', {
@@ -462,6 +476,8 @@ function syncAccount_(acc, range, toks) {
         filtering: JSON.stringify([{ field: 'id', operator: 'IN', value: ids.slice(i, i + 50) }])
       }, tok).forEach(function (a) { story[a.id] = a.creative && a.creative.effective_object_story_id || ''; });
     } } catch (e) { note = acc.name + ' (Post ID): ' + e.message; }
+    const put = {}; ids.forEach(function (a) { if (story[a] != null) put['st_' + a] = story[a]; });
+    if (Object.keys(put).length) cache.putAll(put, 21600);
     ins.forEach(function (r) {
       // เพจของแอดดูจาก Post ID (<page_id>_<post_id>) เพราะบัญชีรวมยิงให้หลายเพจ
       const sid = story[r.ad_id] || '', pid = sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id;
@@ -471,9 +487,11 @@ function syncAccount_(acc, range, toks) {
         spend: num_(r.spend), msgs: pick_(r.actions, MSG_ACTION_TYPES), bookings: pick_(r.action_values, BOOKING_ACTION_TYPES), source: 'meta'
       });
     });
-    // กลุ่มเป้าหมายที่มีอยู่ (ให้ทีมแอดเลือกในบรีฟ)
-    graph_('act_' + acc.id + '/saved_audiences', { fields: 'id,name', limit: 200 }, tok).forEach(function (a) { audRows.push([acc.id, a.id, a.name, 'saved', now_()]); });
-    graph_('act_' + acc.id + '/customaudiences', { fields: 'id,name', limit: 200 }, tok).forEach(function (a) { audRows.push([acc.id, a.id, a.name, 'custom', now_()]); });
+    // กลุ่มเป้าหมายที่มีอยู่ (ให้ทีมแอดเลือกในบรีฟ) ดึงครั้งเดียวต่อบัญชี
+    if (withAudiences !== false) {
+      graph_('act_' + acc.id + '/saved_audiences', { fields: 'id,name', limit: 200 }, tok).forEach(function (a) { audRows.push([acc.id, a.id, a.name, 'saved', now_()]); });
+      graph_('act_' + acc.id + '/customaudiences', { fields: 'id,name', limit: 200 }, tok).forEach(function (a) { audRows.push([acc.id, a.id, a.name, 'custom', now_()]); });
+    }
   } catch (e) { note = acc.name + ': ' + e.message; }
   const lock = LockService.getScriptLock(); lock.waitLock(60000);
   try {
