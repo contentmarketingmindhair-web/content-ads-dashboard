@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=IBM+Plex+Sans+Thai:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header><div class="wrap">
-  <b>MINDHAIR คอนเทนต์ &amp; ยิงแอด</b>
+  <b class="brand"><span class="logo" aria-hidden="true">M</span>MINDHAIR <span>คอนเทนต์ &amp; ยิงแอด</span></b>
   <nav>
     <a href="#dashboard" data-v="dashboard">ภาพรวมรายเดือน</a>
     <a href="#content" data-v="content" data-teams="admin content">บันทึกคอนเทนต์</a>
@@ -28,79 +28,103 @@
   <span class="err" id="pinErr" role="alert"></span>
 </form>
 <div class="banner" id="warn" hidden></div>
+<div class="hello" id="hello" hidden></div>
 
 <!-- ===== Dashboard ===== -->
 <section id="v-dashboard" hidden>
-  <div class="bar">
-    <label>เดือน<select id="dMonth"></select></label>
-    <label>สาขา<select id="dPage"><option value="">ทุกสาขา</option></select></label>
+  <div class="bar card tools">
+    <label style="flex:1 1 180px">เดือน<select id="dMonth"></select></label>
+    <label style="flex:1 1 180px">สาขา<select id="dPage"><option value="">ทุกสาขา</option></select></label>
   </div>
   <h1 id="dHead">กำลังโหลด…</h1>
   <p class="sub" id="dSub"></p>
   <div class="kpis" id="kpis"></div>
-  <h2>ยอดจองแยกสาขา</h2>
-  <div class="scroll"><table class="stack" id="branchTbl"></table></div>
+  <div class="card panel">
+    <h2>ยอดจองแยกสาขา</h2>
+    <div class="scroll"><table class="stack" id="branchTbl"></table></div>
+  </div>
   <div class="grid2">
-    <div>
+    <div class="card panel">
       <h2>จองเทียบค่าแอด 6 เดือนล่าสุด</h2>
       <div class="rows" id="trend"></div>
     </div>
-    <div>
+    <div class="card panel">
       <h2>คอนเทนต์ที่ทำยอดจองสูงสุด</h2>
       <div class="rows" id="topBars"></div>
     </div>
   </div>
-  <h2>ผลของทุกคอนเทนต์ในเดือนนี้</h2>
-  <div class="scroll"><table class="stack" id="topTbl"></table></div>
+  <div class="card panel">
+    <h2>ผลของทุกคอนเทนต์ในเดือนนี้</h2>
+    <div class="scroll"><table class="stack" id="topTbl"></table></div>
+  </div>
   <p class="mute" id="syncNote"></p>
 </section>
 
 <!-- ===== Content team ===== -->
 <section id="v-content" hidden>
-  <h1>บันทึกคอนเทนต์ที่ลงเพจ</h1>
-  <p class="sub">ลงโพสต์แล้วบันทึกที่นี่ ระบบออกรหัสคอนเทนต์ให้ ติ๊ก "เลือกยิงแอด" ได้เลยถ้าอยากให้ทีมแอดยิง</p>
-  <div class="split">
-    <form class="card" id="cForm" autocomplete="off">
-      <h3 style="margin:0" id="cFormTitle">เพิ่มคอนเทนต์ใหม่</h3>
-      <div class="two">
-        <label>วันที่ลงโพสต์<input type="date" id="fDate" required></label>
-        <label>ประเภท<select id="fType"><option>รูปภาพ</option><option>วิดีโอ</option><option>รีล</option><option>อัลบั้ม</option><option>ไลฟ์</option><option>อื่นๆ</option></select></label>
-      </div>
-      <label>เพจ (สาขา)<select id="fPage" required></select></label>
-      <label>หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" required maxlength="300"></label>
-      <label>บริการ / สินค้า<input id="fProduct" list="prodList" placeholder="เช่น ทำสีผม ดัดผมชาย ทรีตเม้นต์"></label>
-      <datalist id="prodList"></datalist>
-      <label>ลิงก์โพสต์<input id="fUrl" type="url" placeholder="https://www.facebook.com/..."></label>
-      <label>Post ID (ID สำหรับยิงแอด)<input id="fPostId" class="mono" inputmode="numeric" placeholder="เช่น 104344895392053_123456789012345"></label>
-      <span class="mute" id="fPostHint">วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้</span>
-      <label>หมายเหตุถึงทีมยิงแอด<textarea id="fNote"></textarea></label>
-      <div class="acts">
-        <button type="button" id="cCancel" hidden>ยกเลิกแก้ไข</button>
-        <button class="pri" id="cSave">บันทึกคอนเทนต์</button>
-      </div>
-      <span class="mute" id="cMsg" role="status"></span>
-    </form>
+  <div class="phead">
     <div>
-      <div class="bar">
-        <label style="flex:2 1 200px">ค้นหา<input id="cQ" type="search" placeholder="รหัส ชื่อคอนเทนต์ Post ID"></label>
-        <label style="flex:1 1 140px">เดือน<select id="cMonth"></select></label>
-        <label style="flex:1 1 140px">สาขา<select id="cPage"><option value="">ทุกสาขา</option></select></label>
-      </div>
-      <div id="cList"></div>
+      <h1>บันทึกคอนเทนต์ที่ลงเพจ</h1>
+      <p class="sub">ดูว่าแต่ละวันลงคอนเทนต์ไปกี่ชิ้น กดวันที่ในปฏิทินเพื่อดูรายการของวันนั้น</p>
     </div>
+    <button class="pri" id="cAdd" type="button">+ เพิ่มคอนเทนต์</button>
   </div>
+  <div class="bar card tools">
+    <div class="seg" role="group" aria-label="มุมมอง">
+      <button type="button" class="on" data-cv="cal" aria-pressed="true">ปฏิทิน</button>
+      <button type="button" data-cv="list" aria-pressed="false">รายการ</button>
+    </div>
+    <label style="flex:1 1 150px">เดือน<select id="cMonth"></select></label>
+    <label style="flex:1 1 150px">สาขา<select id="cPage"><option value="">ทุกสาขา</option></select></label>
+    <label style="flex:2 1 220px">ค้นหา<input id="cQ" type="search" placeholder="รหัส ชื่อคอนเทนต์ Post ID"></label>
+  </div>
+  <div id="cCalWrap" class="card">
+    <div class="calhead">
+      <button type="button" class="sm ghost" id="calPrev" aria-label="เดือนก่อน">‹</button>
+      <h2 id="calTitle"></h2>
+      <button type="button" class="sm ghost" id="calNext" aria-label="เดือนถัดไป">›</button>
+      <div class="chips" id="calSum"></div>
+    </div>
+    <div class="cal" id="cCal"></div>
+    <p class="mute calleg">สีเข้มขึ้น = ลงคอนเทนต์มากขึ้นในวันนั้น</p>
+  </div>
+  <div class="listhead"><h2 id="cListTitle">รายการคอนเทนต์</h2><button type="button" class="sm ghost" id="cDayClear" hidden>ดูทั้งเดือน</button></div>
+  <div id="cList"></div>
 </section>
+
+<!-- content form dialog -->
+<dialog id="cDlg"><form class="cform" id="cForm" autocomplete="off">
+  <h3 id="cFormTitle">เพิ่มคอนเทนต์ใหม่</h3>
+  <div class="two">
+    <label>วันที่ลงโพสต์<input type="date" id="fDate" required></label>
+    <label>ประเภท<select id="fType"><option>รูปภาพ</option><option>วิดีโอ</option><option>รีล</option><option>อัลบั้ม</option><option>ไลฟ์</option><option>อื่นๆ</option></select></label>
+  </div>
+  <label>เพจ (สาขา)<select id="fPage" required></select></label>
+  <label>หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" required maxlength="300"></label>
+  <label>บริการ / สินค้า<input id="fProduct" list="prodList" placeholder="เช่น ทำสีผม ดัดผมชาย ทรีตเม้นต์"></label>
+  <datalist id="prodList"></datalist>
+  <label>ลิงก์โพสต์<input id="fUrl" type="url" placeholder="https://www.facebook.com/..."></label>
+  <label>Post ID (ID สำหรับยิงแอด)<input id="fPostId" class="mono" inputmode="numeric" placeholder="เช่น 104344895392053_123456789012345"></label>
+  <span class="mute" id="fPostHint">วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้</span>
+  <label>หมายเหตุถึงทีมยิงแอด<textarea id="fNote"></textarea></label>
+  <div class="acts">
+    <button type="button" id="cCancel">ปิด</button>
+    <button class="pri" id="cSave">บันทึกคอนเทนต์</button>
+  </div>
+  <span class="mute" id="cMsg" role="status"></span>
+</form></dialog>
 
 <!-- ===== Ads team ===== -->
 <section id="v-ads" hidden>
   <h1>คอนเทนต์สำหรับยิงแอด</h1>
   <p class="sub">ติ๊กคอนเทนต์ที่จะยิงแล้วใส่บรีฟ จากนั้นคัดลอก Post ID ไปยิงเอง หรือสั่ง AI ว่า "ยิงคอนเทนต์ที่เลือกไว้" (AI สร้างแอดแบบหยุดไว้ให้ตรวจก่อนเสมอ) ตั้งชื่อแอดให้ขึ้นต้นด้วยรหัสคอนเทนต์</p>
-  <div class="bar">
+  <div class="chips" id="aSum"></div>
+  <div class="bar card tools">
     <label style="flex:2 1 220px">ค้นหา<input id="aQ" type="search" placeholder="รหัส ชื่อคอนเทนต์ Post ID Ad ID"></label>
     <label style="flex:1 1 150px">สถานะ<select id="aSt"><option value="">ทั้งหมด</option></select></label>
     <label style="flex:1 1 150px">สาขา<select id="aPage"><option value="">ทุกสาขา</option></select></label>
   </div>
-  <div class="scroll"><table class="stack" id="aTbl"></table></div>
+  <div class="card panel"><div class="scroll"><table class="stack" id="aTbl"></table></div></div>
 </section>
 
 <!-- ===== Ad results ===== -->

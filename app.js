@@ -169,10 +169,11 @@ $('#fUrl').addEventListener('input', () => {
 function resetForm() {
   const page = $('#fPage').value;
   $('#cForm').reset(); $('#fDate').value = today(); editCode = null; if (page) $('#fPage').value = page;
-  $('#cFormTitle').textContent = 'เพิ่มคอนเทนต์ใหม่'; $('#cSave').textContent = 'บันทึกคอนเทนต์'; $('#cCancel').hidden = true;
+  $('#cFormTitle').textContent = 'เพิ่มคอนเทนต์ใหม่'; $('#cSave').textContent = 'บันทึกคอนเทนต์';
   $('#fPostHint').textContent = 'วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้';
 }
-$('#cCancel').onclick = () => { resetForm(); $('#cMsg').textContent = ''; };
+$('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); $('#fTitle').focus(); };
+$('#cCancel').onclick = () => { $('#cDlg').close(); };
 $('#cForm').addEventListener('submit', async e => {
   e.preventDefault();
   const o = {date: $('#fDate').value, type: $('#fType').value, page_id: $('#fPage').value, title: $('#fTitle').value.trim(), product: $('#fProduct').value.trim(),
@@ -183,26 +184,87 @@ $('#cForm').addEventListener('submit', async e => {
     const c = await api('saveContent', o);
     const i = D.contents.findIndex(x => x.code === c.code);
     if (i >= 0) D.contents[i] = c; else D.contents.push(c);
-    $('#cMsg').textContent = c.duplicate ? `Post ID นี้บันทึกไว้แล้วเป็น ${c.code}` : (editCode ? 'แก้ไขแล้ว ' : 'บันทึกแล้ว รหัส ') + c.code;
-    resetForm(); renderAll();
+    const msg = c.duplicate ? `Post ID นี้บันทึกไว้แล้วเป็น ${c.code}` : (editCode ? 'แก้ไขแล้ว ' : 'บันทึกแล้ว รหัส ') + c.code;
+    resetForm(); $('#cMsg').textContent = msg; if (!c.duplicate) $('#cDlg').close(); toast(msg); renderAll();
   } catch (err) { $('#cMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; }
   $('#cSave').disabled = false;
 });
+function toast(t) {
+  let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.body.append(el); }
+  el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+/* ปฏิทิน */
+let cView = store.get('cad_cview') || 'cal', selDay = '';
+const TYPE_COLOR = {'รูปภาพ': 't1', 'วิดีโอ': 't2', 'รีล': 't3', 'อัลบั้ม': 't4', 'ไลฟ์': 't5', 'อื่นๆ': 't6'};
+const typeDot = t => `<i class="dot ${TYPE_COLOR[t] || 't6'}" aria-hidden="true"></i>`;
+document.querySelectorAll('[data-cv]').forEach(b => b.onclick = () => { cView = b.dataset.cv; store.set('cad_cview', cView); selDay = ''; renderContent(); });
+function calMonth() { return $('#cMonth').value || thisMonth(); }
+function shiftMonth(k) {
+  const [y, mo] = ymd(calMonth()); const d = new Date(y, mo - 1 + k, 1); const m = d.getFullYear() + '-' + pad(d.getMonth() + 1);
+  const sel = $('#cMonth'); if (![...sel.options].some(o => o.value === m)) sel.add(new Option(mLong(m), m));
+  sel.value = m; selDay = ''; renderContent();
+}
+$('#calPrev').onclick = () => shiftMonth(-1); $('#calNext').onclick = () => shiftMonth(1);
+$('#cDayClear').onclick = () => { selDay = ''; renderContent(); };
+function renderCal(rows) {
+  const m = calMonth(), [y, mo] = ymd(m), days = new Date(y, mo, 0).getDate(), first = new Date(y, mo - 1, 1).getDay();
+  const by = {}; rows.forEach(c => { if ((c.date || '').startsWith(m)) (by[c.date] = by[c.date] || []).push(c); });
+  const max = Math.max(1, ...Object.values(by).map(l => l.length));
+  const total = Object.values(by).reduce((s, l) => s + l.length, 0);
+  const types = {}; Object.values(by).flat().forEach(c => types[c.type || 'อื่นๆ'] = (types[c.type || 'อื่นๆ'] || 0) + 1);
+  const active = Object.keys(by).length;
+  $('#calTitle').textContent = mLong(m);
+  $('#calSum').innerHTML = `<span class="chip strong">${fmt(total)} คอนเทนต์</span><span class="chip">ลง ${fmt(active)} วัน · เฉลี่ย ${active ? (total / active).toFixed(1) : 0}/วัน</span>` +
+    Object.entries(types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<span class="chip">${typeDot(t)}${esc(t)} ${fmt(n)}</span>`).join('');
+  const wd = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+  let h = wd.map(d => `<div class="wd">${d}</div>`).join('') + '<div class="day blank"></div>'.repeat(first);
+  const td = today();
+  for (let d = 1; d <= days; d++) {
+    const key = m + '-' + pad(d), l = by[key] || [], n = l.length;
+    const lvl = n ? Math.min(4, Math.ceil(n / max * 4)) : 0;
+    const br = {}; l.forEach(c => { const p = pname(c.page_id); br[p] = (br[p] || 0) + 1; });
+    const brs = Object.entries(br).sort((a, b) => b[1] - a[1]);
+    const tps = {}; l.forEach(c => tps[c.type || 'อื่นๆ'] = (tps[c.type || 'อื่นๆ'] || 0) + 1);
+    h += `<button type="button" class="day lv${lvl}${key === td ? ' today' : ''}${key === selDay ? ' sel' : ''}" data-day="${key}" aria-label="${d} ${esc(mLong(m))}: ${n} คอนเทนต์">
+      <span class="dnum">${d}</span>${n ? `<span class="cnt"><b>${n}</b> คอนเทนต์</span>
+      <span class="types">${Object.entries(tps).map(([t, k]) => `<span>${typeDot(t)}${k}</span>`).join('')}</span>
+      <span class="brs">${brs.slice(0, 3).map(([p, k]) => `${esc(p)} ${k}`).join(' · ')}${brs.length > 3 ? ` +${brs.length - 3} สาขา` : ''}</span>` : ''}</button>`;
+  }
+  $('#cCal').innerHTML = h;
+}
+$('#cCal').addEventListener('click', e => {
+  const b = e.target.closest('[data-day]'); if (!b) return;
+  selDay = selDay === b.dataset.day ? '' : b.dataset.day; renderContent();
+  if (selDay) $('#cList').scrollIntoView({behavior: 'smooth', block: 'start'});
+});
+
 function renderContent() {
   fillSelect($('#fPage'), D.pages.map(p => [p.page_id, p.short]));
   fillSelect($('#cPage'), D.pages.map(p => [p.page_id, p.short]));
   fillSelect($('#prodList'), [...new Set(D.contents.map(c => c.product).filter(Boolean))].map(p => [p, '']));
   const mSel = $('#cMonth');
-  if (!mSel.dataset.init) { mSel.dataset.init = 1; fillSelect(mSel, [['', 'ทุกเดือน'], ...monthsAll().map(m => [m, mLong(m)])], thisMonth()); }
-  else fillSelect(mSel, [['', 'ทุกเดือน'], ...monthsAll().map(m => [m, mLong(m)])]);
+  const mopts = [['', 'ทุกเดือน'], ...monthsAll().map(m => [m, mLong(m)])];
+  if (!mSel.dataset.init) { mSel.dataset.init = 1; fillSelect(mSel, mopts, thisMonth()); } else fillSelect(mSel, mopts);
+  if (cView === 'cal' && !mSel.value) mSel.value = thisMonth();
+  document.querySelectorAll('[data-cv]').forEach(b => { const on = b.dataset.cv === cView; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#cCalWrap').hidden = cView !== 'cal';
   const q = $('#cQ').value.trim().toLowerCase(), m = mSel.value, pg = $('#cPage').value;
-  const list = D.contents.filter(c => (!m || (c.date || '').startsWith(m)) && (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)))
+  const base = D.contents.filter(c => (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)));
+  if (cView === 'cal') renderCal(base);
+  const list = base.filter(c => selDay ? c.date === selDay : (!m || (c.date || '').startsWith(m)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.code.localeCompare(a.code));
-  $('#cList').innerHTML = list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>รหัส</th><th>วันที่</th><th>สาขา</th><th>คอนเทนต์</th><th>Post ID</th><th>สถานะ</th><th></th></tr></thead><tbody>${
-    list.map(c => `<tr><td><span class="code">${esc(c.code)}</span></td><td>${dLabel(c.date)}</td><td>${esc(pname(c.page_id))}</td><td>${rowLink(c)} <span class="tag">${esc(c.type)}</span>${c.source === 'ai' ? ' <span class="tag">AI</span>' : ''}</td><td class="mono" style="font-size:13px">${esc(c.post_id) || '<span class="tag wait">ยังไม่ใส่</span>'}</td><td>${stTag(c.status)}</td><td style="white-space:nowrap"><button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? 'เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button> <button class="sm" data-edit="${esc(c.code)}">แก้ไข</button> <button class="sm del" data-del="${esc(c.code)}">ลบ</button></td></tr>`).join('')
-  }</tbody></table></div>` : '<div class="empty">ยังไม่มีคอนเทนต์ในช่วงนี้</div>';
+  $('#cListTitle').textContent = selDay ? `คอนเทนต์วันที่ ${dLabel(selDay)} (${fmt(list.length)})` : `รายการคอนเทนต์ (${fmt(list.length)})`;
+  $('#cDayClear').hidden = !selDay;
+  $('#cList').innerHTML = list.length ? `<div class="clist">${
+    list.map(c => `<article class="citem">
+      <div class="cmeta"><span class="code">${esc(c.code)}</span><span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
+      <div class="ctitle">${rowLink(c)}</div>
+      <div class="cfoot"><span class="cact"><button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button></span></div>
+    </article>`).join('')
+  }</div>` : `<div class="empty">${selDay ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
 }
-$('#cQ').oninput = renderContent; $('#cMonth').onchange = renderContent; $('#cPage').onchange = renderContent;
+$('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = ''; renderContent(); }; $('#cPage').onchange = renderContent;
 $('#cList').addEventListener('click', async e => {
   const ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]'), br = e.target.closest('[data-brief]');
   if (br) openBrief(br.dataset.brief);
@@ -210,13 +272,13 @@ $('#cList').addEventListener('click', async e => {
     const c = D.contents.find(x => x.code === ed.dataset.edit); if (!c) return; editCode = c.code;
     $('#fDate').value = c.date; $('#fType').value = c.type || 'รูปภาพ'; $('#fPage').value = c.page_id; $('#fTitle').value = c.title;
     $('#fProduct').value = c.product; $('#fUrl').value = c.url; $('#fPostId').value = c.post_id; $('#fNote').value = c.note;
-    $('#cFormTitle').textContent = 'แก้ไข ' + c.code; $('#cSave').textContent = 'บันทึกการแก้ไข'; $('#cCancel').hidden = false; $('#cMsg').textContent = '';
-    $('#cForm').scrollIntoView({behavior: 'smooth', block: 'start'}); $('#fTitle').focus({preventScroll: true});
+    $('#cFormTitle').textContent = 'แก้ไข ' + c.code; $('#cSave').textContent = 'บันทึกการแก้ไข'; $('#cMsg').textContent = '';
+    $('#cDlg').showModal(); $('#fTitle').focus();
   }
   if (dl) {
     if (dl.dataset.sure !== '1') { dl.dataset.sure = '1'; dl.textContent = 'กดอีกครั้งเพื่อลบ'; setTimeout(() => { if (dl.isConnected) { dl.dataset.sure = ''; dl.textContent = 'ลบ'; } }, 4000); return; }
     dl.disabled = true;
-    try { await api('deleteContent', dl.dataset.del); D.contents = D.contents.filter(c => c.code !== dl.dataset.del); renderAll(); } catch (err) { dl.disabled = false; dl.textContent = 'ลบไม่สำเร็จ'; }
+    try { await api('deleteContent', dl.dataset.del); D.contents = D.contents.filter(c => c.code !== dl.dataset.del); renderAll(); toast('ลบ ' + dl.dataset.del + ' แล้ว'); } catch (err) { dl.disabled = false; dl.textContent = 'ลบไม่สำเร็จ'; }
   }
 });
 
@@ -229,11 +291,13 @@ function renderAds() {
   const order = {'เลือกยิงแล้ว': 0, 'รอยิงแอด': 1, 'กำลังยิง': 2, 'หยุดยิง': 3, 'ไม่ยิง': 4};
   const list = D.contents.filter(c => (!st || c.status === st) && (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.ad_ids, c.product].join(' ').toLowerCase().includes(q)))
     .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || (b.date || '').localeCompare(a.date || ''));
+  const cnt = {}; D.contents.forEach(c => { if (!pg || c.page_id === pg) cnt[c.status || 'รอยิงแอด'] = (cnt[c.status || 'รอยิงแอด'] || 0) + 1; });
+  $('#aSum').innerHTML = ['เลือกยิงแล้ว', 'กำลังยิง', 'รอยิงแอด'].map(s => `<button type="button" class="chip btn${st === s ? ' strong' : ''}" data-st="${esc(s)}">${esc(s)} <b>${fmt(cnt[s] || 0)}</b></button>`).join('');
   $('#aTbl').innerHTML = list.length ? `<thead><tr><th>รหัส</th><th>คอนเทนต์</th><th>บรีฟ</th><th>Post ID สำหรับยิงแอด</th><th>Ad ID</th><th>สถานะ</th><th class="n">ผลรวม</th><th></th></tr></thead><tbody>${
     list.map(c => { const a = agg(tot[c.code] || []); const b = c.brief || {};
       const brief = c.pick ? `${esc(b.objective || '')}${b.budget ? ' · ฿' + fmt(b.budget) + '/วัน' : ''}${b.days ? ' · ' + fmt(b.days) + ' วัน' : ''}<br><small class="mute">${b.new_audience ? 'ให้ AI คิดกลุ่มใหม่' : esc(b.audience_name || 'ยังไม่เลือกกลุ่ม')}</small>` : '<span class="mute">–</span>';
       return `<tr><td><span class="code">${esc(c.code)}</span><br><small class="mute">${dLabel(c.date)}</small></td>
-      <td>${rowLink(c)}<br><small class="mute">${esc(pname(c.page_id))}${c.product ? ' · ' + esc(c.product) : ''}</small>${c.note ? `<br><small>หมายเหตุ: ${esc(c.note)}</small>` : ''}</td>
+      <td style="min-width:260px"><div class="clamp2">${rowLink(c)}</div><small class="mute">${esc(pname(c.page_id))}${c.product ? ' · ' + esc(c.product) : ''}</small>${c.note ? `<small class="clamp2">หมายเหตุ: ${esc(c.note)}</small>` : ''}</td>
       <td>${brief}</td>
       <td>${c.post_id ? `<div class="idbox"><code>${esc(c.post_id)}</code><button class="sm" data-copy="${esc(c.post_id)}">คัดลอก</button></div>` : '<span class="tag wait">ยังไม่มี Post ID</span>'}</td>
       <td class="mono" style="font-size:13px">${esc(c.ad_ids.split(',').join(', ')) || '–'}</td><td>${stTag(c.status)}</td>
@@ -241,6 +305,7 @@ function renderAds() {
       <td><button class="sm pri" data-brief="${esc(c.code)}">${D.me.team === 'content' ? 'บรีฟ' : 'บรีฟ / แอด'}</button></td></tr>`; }).join('')
   }</tbody>` : '<tbody><tr><td class="empty" style="border:0">ไม่พบคอนเทนต์ที่ตรงกับตัวกรอง</td></tr></tbody>';
 }
+$('#aSum').addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (!b) return; $('#aSt').value = $('#aSt').value === b.dataset.st ? '' : b.dataset.st; renderAds(); });
 $('#aQ').oninput = renderAds; $('#aSt').onchange = renderAds; $('#aPage').onchange = renderAds;
 $('#aTbl').addEventListener('click', async e => {
   const c = e.target.closest('[data-copy]');
@@ -360,6 +425,8 @@ function renderAll() {
   if (!D) return;
   $('#who').innerHTML = `${esc(D.me.name)} · ${esc(TEAM_TH[D.me.team] || D.me.team)} <button class="sm" id="logout">ออก</button>`;
   $('#logout').onclick = () => { store.del(PIN_KEY); store.del(CACHE_KEY); location.reload(); };
+  const HELLO = {content: 'บันทึกคอนเทนต์ที่ลงเพจทุกครั้ง แล้วติ๊ก "เลือกยิงแอด" ถ้าอยากให้ทีมแอดยิง', ads: 'เริ่มจากคอนเทนต์ที่ "เลือกยิงแล้ว" ใส่ Ad ID หลังยิงเพื่อให้ระบบนับผล', admin: 'ดูภาพรวมทั้งฝ่ายได้ที่ "ภาพรวมรายเดือน"', exec: 'ดูยอดจอง ค่าแอด และต้นทุนต่อจองของแต่ละสาขา'};
+  $('#hello').hidden = false; $('#hello').innerHTML = `<b>สวัสดี ${esc(D.me.name)}</b> <span>${esc(HELLO[D.me.team] || '')}</span>`;
   renderDash(); renderContent(); renderAds(); renderImport(); route();
 }
 if (!window.CAD_API_URL) warn('ยังไม่ได้ตั้งค่า URL ของระบบหลังบ้านใน config.js (ดู README)');
