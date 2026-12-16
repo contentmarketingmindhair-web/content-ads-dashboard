@@ -599,7 +599,7 @@ function renderReport() {
   }</tbody><tfoot><tr><td>รวม</td>${br ? '' : '<td></td>'}<td class="n">${fmt(tot.msgs)}</td><td class="n">${baht(tot.msgs ? tot.spend / tot.msgs : null)}</td><td class="n">${fmt(tot.buys)}</td><td class="n">${baht(tot.buys ? tot.spend / tot.buys : null)}</td><td></td><td class="n">${baht(tot.spend)}</td><td></td></tr></tfoot>`
     : '<tbody><tr><td class="empty" style="border:0">ไม่มีคอนเทนต์ที่ยิงแอดในช่วงนี้</td></tr></tbody>';
   const U = R.unknown;
-  $('#rNote').textContent = (rFresh ? `แสดงเฉพาะคอนเทนต์ที่โพสต์ในช่วงที่เลือก และนับผลแอดตั้งแต่วันโพสต์จนถึงล่าสุด${U && U.newPosts ? ` · เดือนนี้ลงโพสต์บนเพจ ${fmt(U.newPosts)} โพสต์` : ''}${U && U.rows ? ` · มีแอดอีก ${fmt(U.rows)} รายการ (${baht(U.spend)}) ที่ยังไม่รู้วันโพสต์ เพราะระบบยังไม่มีสิทธิ์อ่านโพสต์ของเพจนั้น จึงไม่ได้นับรวม` : ''} · ` : '')
+  $('#rNote').textContent = (rFresh ? `แสดงเฉพาะคอนเทนต์ที่โพสต์ในช่วงที่เลือก และนับผลแอดตั้งแต่วันโพสต์จนถึงล่าสุด${U && U.newPosts ? ` · เดือนนี้ลงโพสต์บนเพจ ${fmt(U.newPosts)} โพสต์` : ''}${U && U.rows ? ` · มีแอดอีก ${fmt(U.rows)} รายการ (${baht(U.spend)}) ที่ไม่รู้วันโพสต์ (เช่น โพสต์ถูกลบ หรือระบบยังไม่ได้ดึงข้อมูลโพสต์) จึงไม่ได้นับรวม` : ''} · ` : '')
     + `ข้อมูลจากผลแอดที่ระบบดึงจาก Meta มีตั้งแต่ ${dYear(R.min)} ถึง ${dYear(R.max)}${R.updated ? ' · ดึงล่าสุด ' + R.updated.replace('T', ' ').slice(0, 16) : ''} · จำนวนจองนับจากมูลค่าการซื้อ 1 บาท = 1 จอง · กดหัวคอลัมน์ตัวเลขเพื่อเรียงมากไปน้อย กดอีกครั้งเพื่อเรียงน้อยไปมาก`;
 }
 $('#rMonth').onchange = () => { const m = $('#rMonth').value; if (!m) return; $('#rFrom').value = m + '-01'; $('#rTo').value = lastDay(m); loadReport(); };

@@ -629,7 +629,6 @@ function nightlySync() {
   syncMeta(3);
   try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {}
   try { refreshThumbs(); } catch (e) {}
-  try { refreshPosts(); } catch (e) {}
   try { closeOldUploads_(); } catch (e) {}
 }
 function backfill90() { syncMeta(90); }
@@ -637,8 +636,10 @@ function backfill90() { syncMeta(90); }
 function syncThisMonth() { syncMeta(+fmtDate_(new Date()).slice(8, 10)); }
 /** เรียกใช้ 1 ครั้ง: ตั้งให้ดึงผลแอดทุกคืนตอนตี 4 */
 function installNightlySync() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'nightlySync') ScriptApp.deleteTrigger(t); });
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('nightlySync').timeBased().atHour(4).everyDays(1).inTimezone('Asia/Bangkok').create();
+  // ข้อมูลโพสต์ที่ยิงแอด (วันที่โพสต์ รูป) แยกรอบ เพราะรวมกันอาจเกินเวลา 6 นาทีของ Apps Script
+  ScriptApp.newTrigger('refreshPosts').timeBased().atHour(6).everyDays(1).inTimezone('Asia/Bangkok').create();
 }
 
 // ---------------- โพสต์ใหม่จากเว็บ (อัปโหลดไฟล์ + โพสต์ลงหลายเพจ) ----------------
