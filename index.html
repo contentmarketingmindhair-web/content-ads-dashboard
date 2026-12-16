@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=IBM+Plex+Sans+Thai:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <b>MINDHAIR คอนเทนต์ &amp; ยิงแอด</b>
+  <nav>
+    <a href="#dashboard" data-v="dashboard">ภาพรวมรายเดือน</a>
+    <a href="#content" data-v="content" data-teams="admin content">บันทึกคอนเทนต์</a>
+    <a href="#ads" data-v="ads" data-teams="admin ads content">ทีมยิงแอด</a>
+    <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
+  </nav>
+  <span id="who"></span>
+</div></header>
+
+<main class="wrap">
+<form id="gate" hidden>
+  <h1>เข้าสู่ระบบ</h1>
+  <label>PIN ของคุณ<input id="pin" type="password" inputmode="numeric" autocomplete="current-password" required></label>
+  <button class="pri">เข้าใช้งาน</button>
+  <span class="err" id="pinErr" role="alert"></span>
+</form>
+<div class="banner" id="warn" hidden></div>
+
+<!-- ===== Dashboard ===== -->
+<section id="v-dashboard" hidden>
+  <div class="bar">
+    <label>เดือน<select id="dMonth"></select></label>
+    <label>สาขา<select id="dPage"><option value="">ทุกสาขา</option></select></label>
+  </div>
+  <h1 id="dHead">กำลังโหลด…</h1>
+  <p class="sub" id="dSub"></p>
+  <div class="kpis" id="kpis"></div>
+  <h2>ยอดจองแยกสาขา</h2>
+  <div class="scroll"><table class="stack" id="branchTbl"></table></div>
+  <div class="grid2">
+    <div>
+      <h2>จองเทียบค่าแอด 6 เดือนล่าสุด</h2>
+      <div class="rows" id="trend"></div>
+    </div>
+    <div>
+      <h2>คอนเทนต์ที่ทำยอดจองสูงสุด</h2>
+      <div class="rows" id="topBars"></div>
+    </div>
+  </div>
+  <h2>ผลของทุกคอนเทนต์ในเดือนนี้</h2>
+  <div class="scroll"><table class="stack" id="topTbl"></table></div>
+  <p class="mute" id="syncNote"></p>
+</section>
+
+<!-- ===== Content team ===== -->
+<section id="v-content" hidden>
+  <h1>บันทึกคอนเทนต์ที่ลงเพจ</h1>
+  <p class="sub">ลงโพสต์แล้วบันทึกที่นี่ ระบบออกรหัสคอนเทนต์ให้ ติ๊ก "เลือกยิงแอด" ได้เลยถ้าอยากให้ทีมแอดยิง</p>
+  <div class="split">
+    <form class="card" id="cForm" autocomplete="off">
+      <h3 style="margin:0" id="cFormTitle">เพิ่มคอนเทนต์ใหม่</h3>
+      <div class="two">
+        <label>วันที่ลงโพสต์<input type="date" id="fDate" required></label>
+        <label>ประเภท<select id="fType"><option>รูปภาพ</option><option>วิดีโอ</option><option>รีล</option><option>อัลบั้ม</option><option>ไลฟ์</option><option>อื่นๆ</option></select></label>
+      </div>
+      <label>เพจ (สาขา)<select id="fPage" required></select></label>
+      <label>หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" required maxlength="300"></label>
+      <label>บริการ / สินค้า<input id="fProduct" list="prodList" placeholder="เช่น ทำสีผม ดัดผมชาย ทรีตเม้นต์"></label>
+      <datalist id="prodList"></datalist>
+      <label>ลิงก์โพสต์<input id="fUrl" type="url" placeholder="https://www.facebook.com/..."></label>
+      <label>Post ID (ID สำหรับยิงแอด)<input id="fPostId" class="mono" inputmode="numeric" placeholder="เช่น 104344895392053_123456789012345"></label>
+      <span class="mute" id="fPostHint">วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้</span>
+      <label>หมายเหตุถึงทีมยิงแอด<textarea id="fNote"></textarea></label>
+      <div class="acts">
+        <button type="button" id="cCancel" hidden>ยกเลิกแก้ไข</button>
+        <button class="pri" id="cSave">บันทึกคอนเทนต์</button>
+      </div>
+      <span class="mute" id="cMsg" role="status"></span>
+    </form>
+    <div>
+      <div class="bar">
+        <label style="flex:2 1 200px">ค้นหา<input id="cQ" type="search" placeholder="รหัส ชื่อคอนเทนต์ Post ID"></label>
+        <label style="flex:1 1 140px">เดือน<select id="cMonth"></select></label>
+        <label style="flex:1 1 140px">สาขา<select id="cPage"><option value="">ทุกสาขา</option></select></label>
+      </div>
+      <div id="cList"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== Ads team ===== -->
+<section id="v-ads" hidden>
+  <h1>คอนเทนต์สำหรับยิงแอด</h1>
+  <p class="sub">ติ๊กคอนเทนต์ที่จะยิงแล้วใส่บรีฟ จากนั้นคัดลอก Post ID ไปยิงเอง หรือสั่ง AI ว่า "ยิงคอนเทนต์ที่เลือกไว้" (AI สร้างแอดแบบหยุดไว้ให้ตรวจก่อนเสมอ) ตั้งชื่อแอดให้ขึ้นต้นด้วยรหัสคอนเทนต์</p>
+  <div class="bar">
+    <label style="flex:2 1 220px">ค้นหา<input id="aQ" type="search" placeholder="รหัส ชื่อคอนเทนต์ Post ID Ad ID"></label>
+    <label style="flex:1 1 150px">สถานะ<select id="aSt"><option value="">ทั้งหมด</option></select></label>
+    <label style="flex:1 1 150px">สาขา<select id="aPage"><option value="">ทุกสาขา</option></select></label>
+  </div>
+  <div class="scroll"><table class="stack" id="aTbl"></table></div>
+</section>
+
+<!-- ===== Ad results ===== -->
+<section id="v-import" hidden>
+  <h1>ผลแอด</h1>
+  <p class="sub">ปกติระบบดึงค่าแอด จำนวนทัก และยอดจองจาก Meta ให้ทุกคืน ใช้หน้านี้เมื่ออยากดึงทันที หรือบัญชีโฆษณาไหนยังดึงอัตโนมัติไม่ได้ให้นำเข้า CSV</p>
+  <div class="card" style="display:grid;gap:12px;margin-bottom:24px">
+    <h3 style="margin:0">ดึงจาก Meta ตอนนี้</h3>
+    <p class="mute" id="syncInfo" style="margin:0"></p>
+    <div class="bar" style="margin:0">
+      <label>ย้อนหลัง<select id="syncDays"><option value="3">3 วัน</option><option value="7">7 วัน</option><option value="31">31 วัน</option></select></label>
+      <button class="pri" id="syncGo">ดึงข้อมูล</button>
+    </div>
+    <span class="mute" id="syncMsg" role="status"></span>
+  </div>
+  <div class="card" style="display:grid;gap:14px">
+    <h3 style="margin:0">นำเข้า CSV จาก Ads Manager</h3>
+    <p class="mute" style="margin:0">Export รายงานระดับ "โฆษณา" แยกรายวันหรือรายเดือน ให้มีคอลัมน์ Ad ID, ชื่อโฆษณา, วันที่เริ่มรายงาน, จำนวนเงินที่ใช้จ่าย, การเริ่มการสนทนาผ่านข้อความ, มูลค่าการซื้อ ระบบจับคู่กับคอนเทนต์จาก Ad ID หรือรหัสในชื่อแอด</p>
+    <label>ไฟล์ CSV<input type="file" id="iFile" accept=".csv,text/csv"></label>
+    <div id="iMap" hidden><div class="two" id="iCols"></div></div>
+    <div id="iPrev"></div>
+    <div class="acts"><button class="pri" id="iGo" hidden>นำเข้าข้อมูล</button></div>
+    <span class="mute" id="iMsg" role="status"></span>
+  </div>
+</section>
+</main>
+
+<!-- brief / ad dialog -->
+<dialog id="dlg"><form method="dialog" id="bForm">
+  <h3 id="bTitle">บรีฟยิงแอด</h3>
+  <span class="mute" id="bSub"></span>
+  <label class="chk"><input type="checkbox" id="bPick"> เลือกคอนเทนต์นี้ไปยิงแอด</label>
+  <div class="two">
+    <label>เป้าหมาย<select id="bObj"><option>ทักแชต</option><option>จองผ่านแชต</option><option>การมีส่วนร่วม</option><option>เข้าถึงคนในพื้นที่</option></select></label>
+    <label>งบต่อวัน (บาท)<input type="number" min="0" step="1" id="bBudget" inputmode="numeric"></label>
+    <label>จำนวนวัน<input type="number" min="1" step="1" id="bDays" inputmode="numeric"></label>
+    <label>ตำแหน่งแสดงผล<select id="bPlace"><option>อัตโนมัติ (Advantage+)</option><option>Facebook อย่างเดียว</option><option>Facebook + Instagram</option></select></label>
+  </div>
+  <label>กลุ่มเป้าหมาย (ใช้กลุ่มที่มีอยู่)<select id="bAud"></select></label>
+  <label class="chk"><input type="checkbox" id="bNewAud"> ให้ AI คิดกลุ่มเป้าหมายใหม่ (AI จะเสนอให้ตรวจก่อน)</label>
+  <label id="bAudNoteL" hidden>อธิบายกลุ่มที่อยากได้<textarea id="bAudNote" placeholder="เช่น ผู้หญิง 25-45 รอบสาขา 10 กม. สนใจทำสีผม"></textarea></label>
+  <label>คำสั่งเพิ่มเติมถึงคนยิง / AI<textarea id="bNote"></textarea></label>
+  <div id="bAdsPart" class="two">
+    <label>Ad ID (หลายตัวคั่นด้วย ,)<input id="bAdIds" class="mono" inputmode="numeric"></label>
+    <label>สถานะ<select id="bStatus"></select></label>
+  </div>
+  <details id="bManual"><summary class="mute">กรอกผลแอดเอง (เฉพาะแอดที่ระบบดึงไม่ได้)</summary>
+    <div class="two" style="margin-top:10px">
+      <label>เดือน<input type="month" id="mMonth"></label>
+      <label>ค่าแอด (บาท)<input type="number" min="0" step="0.01" id="mSpend" inputmode="decimal"></label>
+      <label>จำนวนทัก<input type="number" min="0" step="1" id="mMsgs" inputmode="numeric"></label>
+      <label>ยอดจอง (คน)<input type="number" min="0" step="1" id="mBook" inputmode="numeric"></label>
+    </div>
+  </details>
+  <div class="acts">
+    <button type="button" id="bClose">ปิด</button>
+    <button class="pri" id="bSave">บันทึก</button>
+  </div>
+  <span class="err" id="bMsg" role="status"></span>
+</form></dialog>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

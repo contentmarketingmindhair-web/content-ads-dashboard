@@ -1,0 +1,371 @@
+// MINDHAIR – แดชบอร์ดคอนเทนต์ & ยิงแอด (หน้าเว็บ)
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const thisMonth = () => today().slice(0, 7);
+const num = v => { const n = parseFloat(String(v ?? '').replace(/[,฿\s]/g, '')); return isFinite(n) ? n : 0; };
+const fmt = n => Math.round(n).toLocaleString('th-TH');
+const baht = n => n == null ? '–' : '฿' + (Math.abs(n) < 100 && n % 1 ? n.toLocaleString('th-TH', {maximumFractionDigits: 2}) : fmt(n));
+const ymd = s => s.split('-').map(Number);
+const mLabel = m => { const [y, mo] = ymd(m); return new Date(y, mo - 1, 1).toLocaleDateString('th-TH', {month: 'short', year: '2-digit'}); };
+const mLong = m => { const [y, mo] = ymd(m); return new Date(y, mo - 1, 1).toLocaleDateString('th-TH', {month: 'long', year: 'numeric'}); };
+const dLabel = d => { if (!d) return ''; const [y, m, dd] = ymd(d); return new Date(y, m - 1, dd).toLocaleDateString('th-TH', {day: 'numeric', month: 'short'}); };
+const prevMonth = (m, k = 1) => { const [y, mo] = ymd(m); const d = new Date(y, mo - 1 - k, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
+const safeUrl = u => /^https:\/\//i.test(u || '') ? u : '';
+const PIN_KEY = 'cad_pin', CACHE_KEY = 'cad_cache_v1';
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
+
+// มือถือ: ใส่ชื่อคอลัมน์ให้แต่ละช่องของตาราง .stack
+new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document.body, {childList: true, subtree: true});
+
+let D = null;               // ข้อมูลทั้งหมดจากหลังบ้าน
+let editCode = null, dlgCode = null, csv = null, plan = [];
+
+/* ---------------- API ---------------- */
+async function api(action, ...args) {
+  if (!window.CAD_API_URL) throw new Error('ยังไม่ได้ใส่ URL ของ Apps Script ใน config.js');
+  const res = await fetch(window.CAD_API_URL, {
+    method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'},
+    body: JSON.stringify({action, args, pin: store.get(PIN_KEY) || ''})
+  });
+  const out = await res.json();
+  if (!out.ok) { if (/PIN/.test(out.error || '')) showGate(out.error); throw new Error(out.error || 'เกิดข้อผิดพลาด'); }
+  return out.data;
+}
+function showGate(msg) {
+  store.del(PIN_KEY); store.del(CACHE_KEY);
+  document.querySelectorAll('main > section').forEach(s => s.hidden = true);
+  $('#gate').hidden = false; $('#who').textContent = '';
+  $('#pinErr').textContent = msg && !/ไม่ถูกต้อง/.test(msg) ? msg : (msg ? 'PIN ไม่ถูกต้อง' : '');
+  $('#pin').focus();
+}
+$('#gate').addEventListener('submit', async e => {
+  e.preventDefault(); const p = $('#pin').value.trim(); if (!p) return;
+  store.set(PIN_KEY, p); $('#pin').value = ''; $('#pinErr').textContent = 'กำลังตรวจสอบ…';
+  try { await load(); $('#gate').hidden = true; $('#pinErr').textContent = ''; } catch (err) { if (!/PIN/.test(err.message)) $('#pinErr').textContent = err.message; }
+});
+
+async function load() {
+  const from = prevMonth(thisMonth(), 13);
+  D = await api('bootstrap', from);
+  store.set(CACHE_KEY, JSON.stringify(D));
+  renderAll(); route();
+}
+function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
+
+/* ---------------- routing / roles ---------------- */
+const views = ['dashboard', 'content', 'ads', 'import'];
+const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
+function route() {
+  if (!D) return;
+  document.querySelectorAll('nav a').forEach(a => a.hidden = !can(a.dataset.v));
+  let v = location.hash.slice(1);
+  if (!views.includes(v) || !can(v)) v = D.me.team === 'content' ? 'content' : D.me.team === 'ads' ? 'ads' : 'dashboard';
+  for (const x of views) $('#v-' + x).hidden = x !== v;
+  document.querySelectorAll('nav a').forEach(a => a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+}
+addEventListener('hashchange', route);
+const TEAM_TH = {admin: 'หัวหน้าฝ่าย', content: 'ทีมคอนเทนต์', ads: 'ทีมยิงแอด', exec: 'ผู้บริหาร'};
+
+/* ---------------- helpers ---------------- */
+const pageMap = () => Object.fromEntries(D.pages.map(p => [p.page_id, p]));
+const pname = id => (pageMap()[id] || {}).short || 'ไม่ระบุสาขา';
+const byCode = () => Object.fromEntries(D.contents.map(c => [c.code, c]));
+function agg(rows) {
+  const a = {spend: 0, msgs: 0, bookings: 0};
+  for (const r of rows) { a.spend += num(r.spend); a.msgs += num(r.msgs); a.bookings += num(r.bookings); }
+  a.cpm = a.msgs ? a.spend / a.msgs : null; a.cpb = a.bookings ? a.spend / a.bookings : null;
+  return a;
+}
+const statsIn = (m, pg) => D.stats.filter(s => s.month === m && (!pg || s.page_id === pg));
+const contentsIn = (m, pg) => D.contents.filter(c => (c.date || '').startsWith(m) && (!pg || c.page_id === pg));
+function monthsAll() {
+  const s = new Set([thisMonth()]);
+  D.contents.forEach(c => c.date && s.add(c.date.slice(0, 7)));
+  D.stats.forEach(x => s.add(x.month));
+  return [...s].sort().reverse();
+}
+function fillSelect(sel, opts, keep) {
+  const cur = keep ?? sel.value;
+  const head = sel.dataset.head ?? (sel.dataset.head = [...sel.options].filter(o => o.value === '').map(o => o.outerHTML).join(''));
+  sel.innerHTML = head + opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+const stTag = s => `<span class="tag ${s === 'กำลังยิง' ? 'go' : s === 'เลือกยิงแล้ว' ? 'pick' : s === 'รอยิงแอด' ? 'wait' : ''}">${esc(s || 'รอยิงแอด')}</span>`;
+function chg(cur, prev, better = 'up') {
+  if (cur == null || !prev) return '';
+  const p = (cur - prev) / prev * 100; if (!isFinite(p)) return '';
+  const cls = better === 'none' ? '' : ((better === 'up') === (p >= 0) ? 'up' : 'dn');
+  return `<small class="${cls}">${p >= 0 ? '+' : ''}${p.toFixed(0)}% จากเดือนก่อน</small>`;
+}
+const rowLink = c => `${safeUrl(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}`;
+
+/* ---------------- dashboard ---------------- */
+function renderDash() {
+  const ms = monthsAll();
+  fillSelect($('#dMonth'), ms.map(m => [m, mLong(m)]), $('#dMonth').value || ms[0]);
+  fillSelect($('#dPage'), D.pages.map(p => [p.page_id, p.short]));
+  const m = $('#dMonth').value, pg = $('#dPage').value, pm = prevMonth(m);
+  const sr = statsIn(m, pg), a = agg(sr), pa = agg(statsIn(pm, pg));
+  const tracked = agg(sr.filter(s => s.code));
+  const cp = contentsIn(m, pg), cpPrev = contentsIn(pm, pg).length;
+  const sold = new Set(sr.filter(s => s.code && num(s.bookings) > 0).map(s => s.code));
+  const soldPrev = new Set(statsIn(pm, pg).filter(s => s.code && num(s.bookings) > 0).map(s => s.code));
+  $('#dHead').textContent = `${mLong(m)}${pg ? ' · ' + pname(pg) : ''}: จอง ${fmt(a.bookings)} คน จาก ${fmt(cp.length)} คอนเทนต์ที่ลง`;
+  $('#dSub').textContent = a.spend ? `ค่าแอด ${baht(a.spend)} ได้ทัก ${fmt(a.msgs)} ครั้ง ต้นทุนต่อจอง ${baht(a.cpb)} · มีคอนเทนต์ที่ขายได้ ${fmt(sold.size)} ตัว` : 'ยังไม่มีผลแอดของเดือนนี้';
+  const k = [
+    ['ยอดจองรวม (คน)', fmt(a.bookings), chg(a.bookings, pa.bookings), 1],
+    ['จองจากคอนเทนต์ที่บันทึก', fmt(tracked.bookings), a.bookings ? `<small>${Math.round(tracked.bookings / a.bookings * 100)}% ของทั้งหมด</small>` : ''],
+    ['คอนเทนต์ที่ลง', fmt(cp.length), chg(cp.length, cpPrev)],
+    ['คอนเทนต์ที่ขายได้', fmt(sold.size), chg(sold.size, soldPrev.size)],
+    ['ค่าแอด', baht(a.spend), chg(a.spend, pa.spend, 'none')],
+    ['ต้นทุนต่อทัก', baht(a.cpm), chg(a.cpm, pa.cpm, 'down')],
+    ['ต้นทุนต่อจอง', baht(a.cpb), chg(a.cpb, pa.cpb, 'down')]
+  ];
+  $('#kpis').innerHTML = k.map(([l, v, c, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div>${c}</div>`).join('');
+
+  // แยกสาขา
+  const pages = pg ? D.pages.filter(p => p.page_id === pg) : D.pages;
+  const br = pages.map(p => ({p, n: contentsIn(m, p.page_id).length, x: agg(statsIn(m, p.page_id)), t: agg(statsIn(m, p.page_id).filter(s => s.code))})).sort((a, b) => b.x.bookings - a.x.bookings);
+  const mxb = Math.max(1, ...br.map(r => r.x.bookings));
+  $('#branchTbl').innerHTML = `<thead><tr><th>สาขา</th><th class="n">คอนเทนต์ที่ลง</th><th class="n">ค่าแอด</th><th class="n">ทัก</th><th>ยอดจอง (คน)</th><th class="n">จองจากคอนเทนต์</th><th class="n">ต้นทุน/ทัก</th><th class="n">ต้นทุน/จอง</th></tr></thead><tbody>${
+    br.map(r => `<tr><td>${esc(r.p.short)}</td><td class="n">${fmt(r.n)}</td><td class="n">${baht(r.x.spend)}</td><td class="n">${fmt(r.x.msgs)}</td><td><div class="bl"><div class="b s" style="width:${r.x.bookings / mxb * 60}%"></div><span class="num">${fmt(r.x.bookings)}</span></div></td><td class="n">${fmt(r.t.bookings)}</td><td class="n">${baht(r.x.cpm)}</td><td class="n">${baht(r.x.cpb)}</td></tr>`).join('')
+  }</tbody>${pg ? '' : `<tfoot><tr><td>รวม</td><td class="n">${fmt(cp.length)}</td><td class="n">${baht(a.spend)}</td><td class="n">${fmt(a.msgs)}</td><td>${fmt(a.bookings)}</td><td class="n">${fmt(tracked.bookings)}</td><td class="n">${baht(a.cpm)}</td><td class="n">${baht(a.cpb)}</td></tr></tfoot>`}`;
+
+  // แนวโน้ม
+  const t = []; for (let i = 5; i >= 0; i--) { const mm = prevMonth(m, i); t.push([mm, agg(statsIn(mm, pg)), contentsIn(mm, pg).length]); }
+  const mb = Math.max(1, ...t.map(([, x]) => x.bookings)), msp = Math.max(1, ...t.map(([, x]) => x.spend));
+  $('#trend').innerHTML = t.map(([mm, x, n]) => `<div class="row"><span class="lab">${mLabel(mm)}<br><small class="mute">${n} คอนเทนต์</small></span><div class="trk">
+    <div class="bl"><div class="b s" style="width:${x.bookings / mb * 70}%"></div><span class="num">${fmt(x.bookings)}</span> จอง</div>
+    <div class="bl"><div class="b c" style="width:${x.spend / msp * 70}%"></div><span class="num">${baht(x.spend)}</span> ค่าแอด</div></div></div>`).join('');
+
+  // คอนเทนต์
+  const bc = byCode();
+  const per = {}; sr.filter(s => s.code).forEach(s => (per[s.code] = per[s.code] || []).push(s));
+  const top = Object.entries(per).map(([code, rows]) => ({c: bc[code] || {code, title: '(ลบแล้ว)'}, ...agg(rows)})).sort((x, y) => y.bookings - x.bookings || x.spend - y.spend);
+  const mx = Math.max(1, ...top.map(r => r.bookings));
+  $('#topBars').innerHTML = top.length ? top.slice(0, 8).map(r => `<div class="row"><span class="lab"><span class="code">${esc(r.c.code)}</span><br><small class="mute">${esc(pname(r.c.page_id))}</small></span><div class="trk"><div class="bl"><div class="b s" style="width:${r.bookings / mx * 60}%"></div><span class="num">${fmt(r.bookings)}</span> จอง · ${baht(r.cpb)}/จอง</div><div class="mute">${esc(r.c.title)}</div></div></div>`).join('') : '<div class="empty">ยังไม่มีแอดที่จับคู่กับคอนเทนต์ในเดือนนี้</div>';
+  $('#topTbl').innerHTML = top.length ? `<thead><tr><th>คอนเทนต์</th><th>สาขา</th><th>วันที่ลง</th><th class="n">ค่าแอด</th><th class="n">ทัก</th><th class="n">จอง</th><th class="n">ต้นทุน/ทัก</th><th class="n">ต้นทุน/จอง</th></tr></thead><tbody>${
+    top.map(r => `<tr><td><span class="code">${esc(r.c.code)}</span> ${rowLink(r.c)}</td><td>${esc(pname(r.c.page_id))}</td><td>${dLabel(r.c.date)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.msgs)}</td><td class="n"${r.bookings ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.bookings)}</td><td class="n">${baht(r.cpm)}</td><td class="n">${baht(r.cpb)}</td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="empty" style="border:0">ยังไม่มีผลแอดที่จับคู่กับคอนเทนต์ในเดือนนี้</td></tr></tbody>';
+  $('#syncNote').textContent = D.lastSync ? `ดึงผลแอดจาก Meta ล่าสุด ${D.lastSync.replace('T', ' ')}${D.lastSyncNote ? ' · ปัญหา: ' + D.lastSyncNote : ''}` : 'ยังไม่เคยดึงผลแอดจาก Meta';
+}
+$('#dMonth').onchange = renderDash; $('#dPage').onchange = renderDash;
+
+/* ---------------- content team ---------------- */
+function extractPostId(u, pageId) {
+  if (!u) return '';
+  let m = u.match(/story_fbid=(\d+)/); const id = u.match(/[?&]id=(\d+)/);
+  if (m) return (id ? id[1] : pageId) + '_' + m[1];
+  m = u.match(/\/(?:posts|videos|reel|permalink)\/(\d{6,})/) || u.match(/[?&](?:fbid|v)=(\d{6,})/);
+  return m ? (pageId ? pageId + '_' : '') + m[1] : '';
+}
+$('#fUrl').addEventListener('input', () => {
+  const id = extractPostId($('#fUrl').value, $('#fPage').value);
+  if (id && !$('#fPostId').value) { $('#fPostId').value = id; $('#fPostHint').textContent = 'ดึง Post ID จากลิงก์ให้แล้ว ตรวจสอบก่อนบันทึก (ลิงก์ที่เป็น pfbid ดึงไม่ได้ ให้คัดลอก ID เอง)'; }
+});
+function resetForm() {
+  const page = $('#fPage').value;
+  $('#cForm').reset(); $('#fDate').value = today(); editCode = null; if (page) $('#fPage').value = page;
+  $('#cFormTitle').textContent = 'เพิ่มคอนเทนต์ใหม่'; $('#cSave').textContent = 'บันทึกคอนเทนต์'; $('#cCancel').hidden = true;
+  $('#fPostHint').textContent = 'วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้';
+}
+$('#cCancel').onclick = () => { resetForm(); $('#cMsg').textContent = ''; };
+$('#cForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const o = {date: $('#fDate').value, type: $('#fType').value, page_id: $('#fPage').value, title: $('#fTitle').value.trim(), product: $('#fProduct').value.trim(),
+    url: $('#fUrl').value.trim(), post_id: $('#fPostId').value.trim(), note: $('#fNote').value.trim()};
+  if (editCode) o.code = editCode;
+  $('#cSave').disabled = true; $('#cMsg').textContent = 'กำลังบันทึก…';
+  try {
+    const c = await api('saveContent', o);
+    const i = D.contents.findIndex(x => x.code === c.code);
+    if (i >= 0) D.contents[i] = c; else D.contents.push(c);
+    $('#cMsg').textContent = c.duplicate ? `Post ID นี้บันทึกไว้แล้วเป็น ${c.code}` : (editCode ? 'แก้ไขแล้ว ' : 'บันทึกแล้ว รหัส ') + c.code;
+    resetForm(); renderAll();
+  } catch (err) { $('#cMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; }
+  $('#cSave').disabled = false;
+});
+function renderContent() {
+  fillSelect($('#fPage'), D.pages.map(p => [p.page_id, p.short]));
+  fillSelect($('#cPage'), D.pages.map(p => [p.page_id, p.short]));
+  fillSelect($('#prodList'), [...new Set(D.contents.map(c => c.product).filter(Boolean))].map(p => [p, '']));
+  const mSel = $('#cMonth');
+  if (!mSel.dataset.init) { mSel.dataset.init = 1; fillSelect(mSel, [['', 'ทุกเดือน'], ...monthsAll().map(m => [m, mLong(m)])], thisMonth()); }
+  else fillSelect(mSel, [['', 'ทุกเดือน'], ...monthsAll().map(m => [m, mLong(m)])]);
+  const q = $('#cQ').value.trim().toLowerCase(), m = mSel.value, pg = $('#cPage').value;
+  const list = D.contents.filter(c => (!m || (c.date || '').startsWith(m)) && (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.code.localeCompare(a.code));
+  $('#cList').innerHTML = list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>รหัส</th><th>วันที่</th><th>สาขา</th><th>คอนเทนต์</th><th>Post ID</th><th>สถานะ</th><th></th></tr></thead><tbody>${
+    list.map(c => `<tr><td><span class="code">${esc(c.code)}</span></td><td>${dLabel(c.date)}</td><td>${esc(pname(c.page_id))}</td><td>${rowLink(c)} <span class="tag">${esc(c.type)}</span>${c.source === 'ai' ? ' <span class="tag">AI</span>' : ''}</td><td class="mono" style="font-size:13px">${esc(c.post_id) || '<span class="tag wait">ยังไม่ใส่</span>'}</td><td>${stTag(c.status)}</td><td style="white-space:nowrap"><button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? 'เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button> <button class="sm" data-edit="${esc(c.code)}">แก้ไข</button> <button class="sm del" data-del="${esc(c.code)}">ลบ</button></td></tr>`).join('')
+  }</tbody></table></div>` : '<div class="empty">ยังไม่มีคอนเทนต์ในช่วงนี้</div>';
+}
+$('#cQ').oninput = renderContent; $('#cMonth').onchange = renderContent; $('#cPage').onchange = renderContent;
+$('#cList').addEventListener('click', async e => {
+  const ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]'), br = e.target.closest('[data-brief]');
+  if (br) openBrief(br.dataset.brief);
+  if (ed) {
+    const c = D.contents.find(x => x.code === ed.dataset.edit); if (!c) return; editCode = c.code;
+    $('#fDate').value = c.date; $('#fType').value = c.type || 'รูปภาพ'; $('#fPage').value = c.page_id; $('#fTitle').value = c.title;
+    $('#fProduct').value = c.product; $('#fUrl').value = c.url; $('#fPostId').value = c.post_id; $('#fNote').value = c.note;
+    $('#cFormTitle').textContent = 'แก้ไข ' + c.code; $('#cSave').textContent = 'บันทึกการแก้ไข'; $('#cCancel').hidden = false; $('#cMsg').textContent = '';
+    $('#cForm').scrollIntoView({behavior: 'smooth', block: 'start'}); $('#fTitle').focus({preventScroll: true});
+  }
+  if (dl) {
+    if (dl.dataset.sure !== '1') { dl.dataset.sure = '1'; dl.textContent = 'กดอีกครั้งเพื่อลบ'; setTimeout(() => { if (dl.isConnected) { dl.dataset.sure = ''; dl.textContent = 'ลบ'; } }, 4000); return; }
+    dl.disabled = true;
+    try { await api('deleteContent', dl.dataset.del); D.contents = D.contents.filter(c => c.code !== dl.dataset.del); renderAll(); } catch (err) { dl.disabled = false; dl.textContent = 'ลบไม่สำเร็จ'; }
+  }
+});
+
+/* ---------------- ads team ---------------- */
+function renderAds() {
+  fillSelect($('#aPage'), D.pages.map(p => [p.page_id, p.short]));
+  fillSelect($('#aSt'), D.statuses.map(s => [s, s]));
+  const q = $('#aQ').value.trim().toLowerCase(), st = $('#aSt').value, pg = $('#aPage').value;
+  const tot = {}; D.stats.forEach(s => { if (s.code) (tot[s.code] = tot[s.code] || []).push(s); });
+  const order = {'เลือกยิงแล้ว': 0, 'รอยิงแอด': 1, 'กำลังยิง': 2, 'หยุดยิง': 3, 'ไม่ยิง': 4};
+  const list = D.contents.filter(c => (!st || c.status === st) && (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.ad_ids, c.product].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || (b.date || '').localeCompare(a.date || ''));
+  $('#aTbl').innerHTML = list.length ? `<thead><tr><th>รหัส</th><th>คอนเทนต์</th><th>บรีฟ</th><th>Post ID สำหรับยิงแอด</th><th>Ad ID</th><th>สถานะ</th><th class="n">ผลรวม</th><th></th></tr></thead><tbody>${
+    list.map(c => { const a = agg(tot[c.code] || []); const b = c.brief || {};
+      const brief = c.pick ? `${esc(b.objective || '')}${b.budget ? ' · ฿' + fmt(b.budget) + '/วัน' : ''}${b.days ? ' · ' + fmt(b.days) + ' วัน' : ''}<br><small class="mute">${b.new_audience ? 'ให้ AI คิดกลุ่มใหม่' : esc(b.audience_name || 'ยังไม่เลือกกลุ่ม')}</small>` : '<span class="mute">–</span>';
+      return `<tr><td><span class="code">${esc(c.code)}</span><br><small class="mute">${dLabel(c.date)}</small></td>
+      <td>${rowLink(c)}<br><small class="mute">${esc(pname(c.page_id))}${c.product ? ' · ' + esc(c.product) : ''}</small>${c.note ? `<br><small>หมายเหตุ: ${esc(c.note)}</small>` : ''}</td>
+      <td>${brief}</td>
+      <td>${c.post_id ? `<div class="idbox"><code>${esc(c.post_id)}</code><button class="sm" data-copy="${esc(c.post_id)}">คัดลอก</button></div>` : '<span class="tag wait">ยังไม่มี Post ID</span>'}</td>
+      <td class="mono" style="font-size:13px">${esc(c.ad_ids.split(',').join(', ')) || '–'}</td><td>${stTag(c.status)}</td>
+      <td class="n">${a.spend || a.bookings ? `${fmt(a.bookings)} จอง<br><small class="mute">${baht(a.spend)} · ${fmt(a.msgs)} ทัก</small>` : '–'}</td>
+      <td><button class="sm pri" data-brief="${esc(c.code)}">${D.me.team === 'content' ? 'บรีฟ' : 'บรีฟ / แอด'}</button></td></tr>`; }).join('')
+  }</tbody>` : '<tbody><tr><td class="empty" style="border:0">ไม่พบคอนเทนต์ที่ตรงกับตัวกรอง</td></tr></tbody>';
+}
+$('#aQ').oninput = renderAds; $('#aSt').onchange = renderAds; $('#aPage').onchange = renderAds;
+$('#aTbl').addEventListener('click', async e => {
+  const c = e.target.closest('[data-copy]');
+  if (c) { try { await navigator.clipboard.writeText(c.dataset.copy); c.textContent = 'คัดลอกแล้ว'; } catch { c.textContent = 'คัดลอกไม่ได้'; } setTimeout(() => { if (c.isConnected) c.textContent = 'คัดลอก'; }, 1800); }
+  const b = e.target.closest('[data-brief]'); if (b) openBrief(b.dataset.brief);
+});
+
+/* ---------------- brief dialog ---------------- */
+$('#bNewAud').onchange = () => { $('#bAudNoteL').hidden = !$('#bNewAud').checked; $('#bAud').disabled = $('#bNewAud').checked; };
+function openBrief(code) {
+  const c = D.contents.find(x => x.code === code); if (!c) return; dlgCode = code;
+  const p = pageMap()[c.page_id] || {}, b = c.brief || {}, isAds = D.me.team !== 'content';
+  $('#bTitle').textContent = 'บรีฟยิงแอด ' + c.code; $('#bSub').textContent = c.title + ' · ' + pname(c.page_id);
+  $('#bPick').checked = c.pick; $('#bObj').value = b.objective || 'ทักแชต'; $('#bBudget').value = b.budget || ''; $('#bDays').value = b.days || '';
+  $('#bPlace').value = b.placement || 'อัตโนมัติ (Advantage+)'; $('#bNote').value = b.note || '';
+  const auds = D.audiences.filter(a => a.ad_account_id === p.ad_account_id);
+  $('#bAud').innerHTML = `<option value="">${auds.length ? '— เลือกกลุ่มเป้าหมาย —' : '— ยังไม่มีรายชื่อกลุ่ม (ระบบจะดึงจาก Meta) —'}</option>` + auds.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  $('#bAud').value = b.audience_id || '';
+  $('#bNewAud').checked = !!b.new_audience; $('#bAudNote').value = b.audience_note || ''; $('#bNewAud').onchange();
+  $('#bAdsPart').hidden = !isAds; $('#bManual').hidden = !isAds;
+  fillSelect($('#bStatus'), D.statuses.map(s => [s, s]), c.status);
+  $('#bAdIds').value = c.ad_ids; $('#mMonth').value = thisMonth(); ['#mSpend', '#mMsgs', '#mBook'].forEach(s => $(s).value = ''); $('#bManual').open = false;
+  $('#bMsg').textContent = ''; $('#dlg').showModal();
+}
+$('#bClose').onclick = () => $('#dlg').close();
+$('#bForm').addEventListener('submit', async e => {
+  e.preventDefault(); const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  const isAds = D.me.team !== 'content';
+  const audSel = $('#bAud').selectedOptions[0];
+  const patch = {pick: $('#bPick').checked, brief: {objective: $('#bObj').value, budget: num($('#bBudget').value), days: num($('#bDays').value), placement: $('#bPlace').value,
+    audience_id: $('#bNewAud').checked ? '' : $('#bAud').value, audience_name: $('#bNewAud').checked || !$('#bAud').value ? '' : audSel.textContent,
+    new_audience: $('#bNewAud').checked, audience_note: $('#bAudNote').value.trim(), note: $('#bNote').value.trim()}};
+  if (patch.pick && !patch.brief.new_audience && !patch.brief.audience_id && !patch.brief.note) { $('#bMsg').textContent = 'เลือกกลุ่มเป้าหมายที่มีอยู่ หรือติ๊กให้ AI คิดกลุ่มใหม่ หรือเขียนกลุ่มที่ต้องการในคำสั่งเพิ่มเติม'; return; }
+  if (isAds) { patch.ad_ids = $('#bAdIds').value; if ($('#bStatus').value !== c.status) patch.status = $('#bStatus').value; }
+  $('#bSave').disabled = true; $('#bMsg').textContent = 'กำลังบันทึก…';
+  try {
+    const u = await api('updateAd', c.code, patch);
+    Object.assign(c, u);
+    const mv = ['#mSpend', '#mMsgs', '#mBook'].map(s => $(s).value);
+    if (isAds && mv.some(v => v !== '')) {
+      await api('saveManualStat', c.code, $('#mMonth').value, {spend: num(mv[0]), msgs: num(mv[1]), bookings: num(mv[2])});
+      await load();
+    }
+    $('#dlg').close(); renderAll();
+  } catch (err) { $('#bMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; }
+  $('#bSave').disabled = false;
+});
+
+/* ---------------- ad results: sync + CSV ---------------- */
+function renderImport() {
+  $('#syncInfo').textContent = D.lastSync ? `ดึงล่าสุด ${D.lastSync.replace('T', ' ')}${D.lastSyncNote ? ' · ปัญหา: ' + D.lastSyncNote : ''}` : 'ยังไม่เคยดึง (ต้องตั้งค่า META_TOKEN ในหลังบ้านก่อน)';
+}
+$('#syncGo').onclick = async () => {
+  $('#syncGo').disabled = true; $('#syncMsg').textContent = 'กำลังดึงข้อมูลจาก Meta อาจใช้เวลา 1-3 นาที…';
+  try { const r = await api('syncMeta', num($('#syncDays').value)); $('#syncMsg').textContent = `ได้ ${fmt(r.rows)} แถว (ใหม่ ${fmt(r.added)})${r.notes.length ? ' · ปัญหา: ' + r.notes.join(' | ') : ''}`; await load(); }
+  catch (err) { $('#syncMsg').textContent = 'ดึงไม่สำเร็จ: ' + err.message; }
+  $('#syncGo').disabled = false;
+};
+function parseCSV(t) {
+  t = t.replace(/^﻿/, ''); const first = t.split('\n')[0]; const sep = (first.match(/\t/g) || []).length > (first.match(/,/g) || []).length ? '\t' : ',';
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) { const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true; else if (c === sep) { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); f = ''; if (row.some(x => x !== '')) rows.push(row); row = []; }
+    else f += c; }
+  row.push(f); if (row.some(x => x !== '')) rows.push(row); return rows;
+}
+const COLS = [
+  ['ad_id', 'Ad ID', ['ad id', 'รหัสโฆษณา', 'ไอดีโฆษณา']],
+  ['ad_name', 'ชื่อโฆษณา', ['ad name', 'ชื่อโฆษณา']],
+  ['account', 'Account ID', ['account id', 'รหัสบัญชี']],
+  ['date', 'วันที่เริ่มรายงาน', ['reporting starts', 'day', 'การรายงานเริ่มต้น', 'เริ่มการรายงาน', 'วัน', 'date']],
+  ['spend', 'ค่าแอด', ['amount spent', 'จำนวนเงินที่ใช้จ่ายไป', 'ใช้จ่าย']],
+  ['msgs', 'จำนวนทัก', ['messaging conversations started', 'การเริ่มการสนทนา']],
+  ['bookings', 'ยอดจอง (มูลค่าการซื้อ)', ['purchases conversion value', 'มูลค่า conversion ของการซื้อ', 'มูลค่าการซื้อ', 'purchase conversion value']]
+];
+function guess(hdr, keys) {
+  const h = hdr.map(x => x.toLowerCase().trim());
+  for (const k of keys) { const i = h.findIndex(x => x === k); if (i >= 0) return i; }
+  for (const k of keys) { const i = h.findIndex(x => x.includes(k) && !/cost|ต้นทุน|ราคาต่อ/.test(x)); if (i >= 0) return i; }
+  return -1;
+}
+function toDate(v) {
+  v = (v || '').trim(); let m = v.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/); if (m) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3] || 1);
+  m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) { let y = +m[3]; if (y > 2400) y -= 543; return y + '-' + pad(m[2]) + '-' + pad(m[1]); }
+  return '';
+}
+$('#iFile').addEventListener('change', async () => {
+  const f = $('#iFile').files[0]; if (!f) return;
+  const rows = parseCSV(await f.text()); if (rows.length < 2) { $('#iMsg').textContent = 'ไฟล์ไม่มีข้อมูล'; return; }
+  csv = {hdr: rows[0], rows: rows.slice(1)};
+  $('#iCols').innerHTML = COLS.map(([k, l, keys]) => { const g = guess(csv.hdr, keys);
+    return `<label>${l}<select data-col="${k}"><option value="-1">— ไม่ใช้ —</option>${csv.hdr.map((h, i) => `<option value="${i}"${i === g ? ' selected' : ''}>${esc(h)}</option>`).join('')}</select></label>`; }).join('');
+  $('#iMap').hidden = false; preview();
+});
+$('#iMap').addEventListener('change', preview);
+function preview() {
+  if (!csv) return;
+  const c = {}; document.querySelectorAll('[data-col]').forEach(s => c[s.dataset.col] = +s.value);
+  const g = (r, k) => c[k] >= 0 ? (r[c[k]] || '').trim() : '';
+  plan = csv.rows.map(r => ({ad_id: g(r, 'ad_id'), ad_name: g(r, 'ad_name'), account: g(r, 'account'), date: toDate(g(r, 'date')), spend: num(g(r, 'spend')), msgs: num(g(r, 'msgs')), bookings: num(g(r, 'bookings'))}))
+    .filter(r => (r.ad_id || r.ad_name) && r.date && !/^(total|รวม)/i.test(r.ad_name));
+  const s = agg(plan);
+  $('#iPrev').innerHTML = plan.length ? `<p><b>พร้อมนำเข้า ${fmt(plan.length)} แถว</b> · ค่าแอด ${baht(s.spend)} · ทัก ${fmt(s.msgs)} · จอง ${fmt(s.bookings)}</p>` : '<div class="empty">ยังอ่านแถวที่มีวันที่และ Ad ID/ชื่อโฆษณาไม่ได้ ตรวจการเลือกคอลัมน์</div>';
+  $('#iGo').hidden = !plan.length;
+}
+$('#iGo').onclick = async () => {
+  $('#iGo').disabled = true; $('#iMsg').textContent = 'กำลังนำเข้า…';
+  try { const r = await api('importStats', plan); $('#iMsg').textContent = `นำเข้าแล้ว (ใหม่ ${fmt(r.added)} · อัปเดต ${fmt(r.changed)} · จับคู่คอนเทนต์ได้ ${fmt(r.matched)})${r.skippedCount ? ` · ข้าม ${fmt(r.skippedCount)} แถว` : ''}`; $('#iGo').hidden = true; plan = []; await load(); }
+  catch (err) { $('#iMsg').textContent = 'นำเข้าไม่สำเร็จ: ' + err.message; }
+  $('#iGo').disabled = false;
+};
+
+/* ---------------- start ---------------- */
+function renderAll() {
+  if (!D) return;
+  $('#who').innerHTML = `${esc(D.me.name)} · ${esc(TEAM_TH[D.me.team] || D.me.team)} <button class="sm" id="logout">ออก</button>`;
+  $('#logout').onclick = () => { store.del(PIN_KEY); store.del(CACHE_KEY); location.reload(); };
+  renderDash(); renderContent(); renderAds(); renderImport(); route();
+}
+if (!window.CAD_API_URL) warn('ยังไม่ได้ตั้งค่า URL ของระบบหลังบ้านใน config.js (ดู README)');
+if (!store.get(PIN_KEY)) showGate();
+else {
+  try { const c = JSON.parse(store.get(CACHE_KEY) || 'null'); if (c && c.me) { D = c; renderAll(); } } catch {}
+  load().catch(err => { if (!/PIN/.test(err.message)) warn('โหลดข้อมูลไม่สำเร็จ: ' + err.message + (D ? ' (กำลังแสดงข้อมูลที่บันทึกไว้ล่าสุด)' : '')); });
+}
+}
