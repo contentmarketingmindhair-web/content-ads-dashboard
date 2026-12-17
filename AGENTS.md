@@ -30,6 +30,6 @@
 แอดมินสร้างคำสั่งซื้อใน Facebook มูลค่า 1 บาท = จอง 1 คน ระบบอ่าน "มูลค่าการซื้อ" ของแอดเป็นจำนวนจอง
 
 ## โค้ดในรีโป
-- หน้าเว็บ: `index.html`, `app.js`, `style.css`, `config.js` (HTML/JS ล้วน ไม่มี build)
+- หน้าเว็บ: `index.html`, `app.js`, `style.css`, `config.js` (HTML/JS ล้วน ไม่มี build) แก้ไฟล์เหล่านี้แล้วต้องเปลี่ยนเลข `?v=` ใน `index.html` ด้วย ไม่งั้นเบราว์เซอร์ใช้ไฟล์เก่า
 - หลังบ้าน: `backend/Code.gs` (วางใน Apps Script ของ Sheet "WebMarketing")
 - แผน: `docs/WORKFLOW.md`

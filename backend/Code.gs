@@ -38,6 +38,21 @@ const DEFAULT_PAGES = [
 // ใช้ action type แรกที่มีค่าตามลำดับนี้ (กันนับซ้ำ)
 const BOOKING_ACTION_TYPES = ['onsite_conversion.purchase', 'omni_purchase', 'purchase'];
 const MSG_ACTION_TYPES = ['onsite_conversion.messaging_conversation_started_7d'];
+// เพจสำรองของสาขาเดียวกัน (แอดที่ยิงจากเพจนี้ นับรวมเข้าสาขาหลัก)  เพจสำรอง: เพจหลัก
+const PAGE_ALIASES = {
+  '107613017727400': '910938085434015',   // ชั้น M เดอะมอลบางกะปิ → บางกะปิ
+  '1006558282540946': '1380173002294124'  // ติดเดอะมอลล์งามวงศ์วาน → งามวงศ์วาน
+};
+function mainPage_(pid) { pid = str_(pid); return PAGE_ALIASES[pid] || pid; }
+/** แก้แถวผลแอดเดิมที่บันทึกเป็นเพจสำรอง ให้เป็นเพจหลัก (เรียกครั้งเดียวหลังเพิ่ม PAGE_ALIASES) */
+function fixPageAliases() {
+  const s = sheet_('AdStats'), n = s.getLastRow() - 1, col = SH.AdStats.indexOf('page_id') + 1;
+  if (n < 1) return 0;
+  const v = s.getRange(2, col, n, 1).getValues(); let k = 0;
+  v.forEach(function (r) { const m = mainPage_(r[0]); if (m !== str_(r[0])) { r[0] = m; k++; } });
+  if (k) s.getRange(2, col, n, 1).setNumberFormat('@').setValues(v);
+  Logger.log('แก้ ' + k + ' แถว'); return k;
+}
 // ===========================================================
 
 const SH = {
@@ -487,7 +502,7 @@ function syncAccount_(acc, range, toks, withAudiences) {
     if (Object.keys(put).length) cache.putAll(put, 21600);
     ins.forEach(function (r) {
       // เพจของแอดดูจาก Post ID (<page_id>_<post_id>) เพราะบัญชีรวมยิงให้หลายเพจ
-      const sid = story[r.ad_id] || '', pid = sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id;
+      const sid = story[r.ad_id] || '', pid = mainPage_(sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id);
       list.push({
         key: r.ad_id + '|' + r.date_start, date: r.date_start, ad_account_id: acc.id, page_id: pid,
         ad_id: r.ad_id, ad_name: str_(r.ad_name, 200), story_id: sid, code: '',
