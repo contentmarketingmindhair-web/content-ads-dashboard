@@ -881,7 +881,7 @@ $('#rTbl').onclick = e => {
 
 /* ---------------- start ---------------- */
 /* ---------------- แอดมินรับจอง (ไฟล์ศูนย์ข้อมูลลูกค้า) ----------------
-   แปลงไฟล์ในเบราว์เซอร์ ส่งไปหลังบ้านเฉพาะวันที่ แหล่งที่มา ระยะ แอดมิน และ Ad ID (ไม่ส่งชื่อ/เบอร์/อีเมล) */
+   แปลงไฟล์ในเบราว์เซอร์ ส่งไปหลังบ้านเฉพาะชื่อ วันที่ แหล่งที่มา ระยะ แอดมิน และ Ad ID (ไม่ส่งเบอร์/อีเมล) */
 // ชื่อในเฟซบุ๊ก (คำแรก) → ชื่อเล่นแอดมิน เพิ่มแอดมินใหม่ที่นี่
 const ADMIN_NICK = {faii: 'ฝ้าย', boling: 'โบ', looknam: 'น้ำ', aoy: 'ออย', 'วรรษมน': 'แพรว', pichada: 'ฟิลม์'};
 const nick = o => o === 'Unassigned' ? '' : ADMIN_NICK[String(o).trim().split(/\s+/)[0].toLowerCase()] || o;
@@ -892,6 +892,7 @@ function renderLeads() {
   fillSelect($('#lMonth'), ms.map(m => [m, mLong(m)]), $('#lMonth').value || ms[0]);
   fillSelect($('#lPage'), D.pages.map(p => [p.page_id, p.short]));
   fillSelect($('#lUpPage'), D.pages.map(p => [p.page_id, p.short]));
+  fillSelect($('#oPage'), D.pages.map(p => [p.page_id, p.short]));
   const m = $('#lMonth').value, pg = $('#lPage').value, rows = leadsIn(m, pg);
   const sum = rs => { const a = {leads: 0, conv: 0, ads: 0, org: 0}; for (const r of rs) { a.leads += num(r.leads); a.conv += num(r.conv); a[r.src === 'ads' ? 'ads' : 'org'] += num(r.conv); } return a; };
   const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
@@ -920,7 +921,103 @@ function renderLeads() {
     .sort((a, b) => b.conv - a.conv || b.ord - a.ord);
   $('#lBrTbl').innerHTML = `<thead><tr><th>สาขา</th><th class="n">ลูกค้าที่ทักมา</th><th class="n">จองแล้ว</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th><th class="n">ยังไม่มีคนรับ</th><th class="n">ยอดจองจากคำสั่งซื้อ</th><th>ข้อมูลถึงวันที่</th></tr></thead><tbody>${
     br.map(r => `<tr><td>${esc(r.p.short)}</td><td class="n">${r.inf ? fmt(r.leads) : '-'}</td><td class="n">${r.inf ? fmt(r.conv) : '-'}</td><td class="n">${r.inf ? fmt(r.ads) : '-'}</td><td class="n">${r.inf ? fmt(r.org) : '-'}</td><td class="n">${r.inf ? fmt(r.un.leads - r.un.conv) : '-'}</td><td class="n">${fmt(r.ord)}</td><td>${r.inf ? esc(r.inf.last.slice(0, 10)) : '<span class="mute">ยังไม่เคยอัปโหลด</span>'}</td></tr>`).join('')}</tbody>`;
+  loadCases();
 }
+/* ---------- ยอดจองรายคน: คำสั่งซื้อ × ศูนย์ข้อมูลลูกค้า ---------- */
+let caseSeq = 0, caseQ = '';
+const PAID = st => /ชำระเงินแล้ว|paid/i.test(st);
+async function loadCases() {
+  const m = $('#lMonth').value, pg = $('#lPage').value, my = ++caseSeq;
+  if (!m) return;
+  try { const r = await api('leadCases', {month: m, page_id: pg}); if (my === caseSeq) renderCases(r, m, pg); }
+  catch (e) { if (my === caseSeq) $('#oBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
+}
+function renderCases(r, m, pg) {
+  $('#oTitle').textContent = `ยอดจองรายคน (จากคำสั่งซื้อ) · ${mLong(m)}${pg ? ' · ' + pname(pg) : ''}`;
+  const pages = pg ? [pg] : D.pages.map(p => p.page_id);
+  const noOrd = pages.filter(p => !(r.info || {})[p]), noName = pages.filter(p => !(r.named || []).includes(p));
+  let h = '';
+  if (!r.orders.length && !r.noOrder.length) {
+    h = '<div class="empty">ยังไม่มีคำสั่งซื้อของเดือนนี้ วางรายการคำสั่งซื้อด้านล่าง</div>';
+  } else {
+    const paid = r.orders.filter(o => PAID(o.status)), unpaid = r.orders.filter(o => !PAID(o.status));
+    const ppl = xs => xs.reduce((t, o) => t + num(o.amount), 0);
+    const matched = paid.filter(o => o.owner), lost = paid.filter(o => !o.owner);
+    h += `<div class="kpis" style="margin-bottom:12px">${[['จองแล้ว (คน)', fmt(ppl(paid)), 1], ['คำสั่งซื้อที่ชำระแล้ว', fmt(paid.length)], ['จากแอด (คน)', fmt(ppl(paid.filter(o => o.src === 'ads')))], ['ทักมาเอง (คน)', fmt(ppl(paid.filter(o => o.src === 'organic')))], ['ยังไม่ชำระ', fmt(unpaid.length)], ['หาแชตไม่เจอ', fmt(lost.length)]]
+      .map(([l, v, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div></div>`).join('')}</div>`;
+    // รายแอดมิน (นับคนจากคำสั่งซื้อที่ชำระแล้ว)
+    const by = {};
+    matched.forEach(o => { const n = nick(o.owner) || 'ยังไม่มีคนรับ'; const a = by[n] || (by[n] = {n, ppl: 0, ord: 0, ads: 0, org: 0}); a.ppl += num(o.amount); a.ord++; a[o.src === 'ads' ? 'ads' : 'org'] += num(o.amount); });
+    const adm = Object.values(by).sort((a, b) => b.ppl - a.ppl);
+    if (adm.length) h += `<h3 style="margin:4px 0 8px;font-size:15px">จำนวนคนที่จองต่อแอดมิน</h3><div class="scroll"><table class="stack"><thead><tr><th>แอดมิน</th><th class="n">จองกี่คน</th><th class="n">คำสั่งซื้อ</th><th class="n">จากแอด</th><th class="n">ทักมาเอง</th></tr></thead><tbody>${
+      adm.map(a => `<tr><td>${esc(a.n)}</td><td class="n" style="color:var(--acc);font-weight:700">${fmt(a.ppl)}</td><td class="n">${fmt(a.ord)}</td><td class="n">${fmt(a.ads)}</td><td class="n">${fmt(a.org)}</td></tr>`).join('')}</tbody></table></div>`;
+    // ตารางรายคน
+    const q = caseQ.trim().toLowerCase();
+    const list = r.orders.filter(o => !q || o.name.toLowerCase().includes(q) || (nick(o.owner) || '').toLowerCase().includes(q)).sort((a, b) => b.at.localeCompare(a.at));
+    h += `<h3 style="margin:16px 0 8px;font-size:15px">รายการคำสั่งซื้อ</h3><input id="oQ" type="search" placeholder="ค้นหาชื่อลูกค้าหรือแอดมิน" value="${esc(caseQ)}" style="max-width:320px;margin-bottom:8px">
+      <div class="scroll"><table class="stack"><thead><tr><th>ลูกค้า</th>${pg ? '' : '<th>สาขา</th>'}<th>วันที่สร้างคำสั่งซื้อ</th><th class="n">คน</th><th>สถานะ</th><th>แอดมิน</th><th>มาจาก</th></tr></thead><tbody>${
+      list.map(o => `<tr${PAID(o.status) ? '' : ' class="mute"'}><td>${esc(o.name)}<br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(o.at)}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}</td><td>${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
+    // ไม่ตรงกัน
+    if (lost.length || r.noOrder.length) {
+      h += `<h3 style="margin:16px 0 8px;font-size:15px">ไม่ตรงกัน (ตามเช็ก)</h3><div class="mism">`;
+      if (lost.length) h += `<p><b>คำสั่งซื้อที่หาลูกค้าในศูนย์ข้อมูลไม่เจอ ${fmt(lost.length)} รายการ</b><br><small class="mute">ชื่อในคำสั่งซื้อไม่ตรงกับในไฟล์ศูนย์ข้อมูลลูกค้า หรือยังไม่ได้อัปโหลดไฟล์ล่าสุด</small><br>${lost.map(o => `${esc(o.name)} (${esc(o.at.slice(5))}, ${fmt(o.amount)} คน)`).join(' · ')}</p>`;
+      if (r.noOrder.length) h += `<p><b>ลูกค้าที่ตั้งเป็นคอนเวอร์ชั่นแล้ว แต่ไม่มีคำสั่งซื้อ ${fmt(r.noOrder.length)} คน</b><br><small class="mute">แอดมินอาจลืมสร้างคำสั่งซื้อ (ยอดจองในแอดจะไม่นับ) หรือยังไม่ได้วางคำสั่งซื้อของเดือนนี้</small><br>${r.noOrder.map(l => `${esc(l.name)} (${esc(nick(l.owner) || 'ยังไม่มีคนรับ')}, ${esc(l.at.slice(5, 10))})`).join(' · ')}</p>`;
+      h += '</div>';
+    }
+  }
+  const warn = [];
+  if (noOrd.length && noOrd.length < pages.length) warn.push(`ยังไม่เคยวางคำสั่งซื้อ: ${noOrd.map(pname).join(', ')}`);
+  if (noName.length) warn.push(`ต้องอัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าใหม่อีกครั้ง (ระบบเพิ่งเริ่มเก็บชื่อ) เพื่อจับคู่ได้: ${noName.map(pname).join(', ')}`);
+  if (warn.length) h += `<p class="mute" style="font-size:13px;margin:10px 0 0">${warn.map(esc).join('<br>')}</p>`;
+  $('#oBox').innerHTML = h;
+  const qi = $('#oQ'); if (qi) qi.oninput = () => { caseQ = qi.value; const pos = qi.selectionStart; renderCases(r, m, pg); const n = $('#oQ'); n.focus(); n.setSelectionRange(pos, pos); };
+}
+/* แปลงข้อความที่คัดลอกจากหน้าคำสั่งซื้อ: ชื่อ / #เลข / วันที่ / สถานะ / ฿จำนวน */
+const TH_MON = {'ม.ค.': 1, 'ก.พ.': 2, 'มี.ค.': 3, 'เม.ย.': 4, 'พ.ค.': 5, 'มิ.ย.': 6, 'ก.ค.': 7, 'ส.ค.': 8, 'ก.ย.': 9, 'ต.ค.': 10, 'พ.ย.': 11, 'ธ.ค.': 12};
+const EN_MON = {jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12};
+function orderDate(t) {
+  let m = t.match(/^(\d{1,2})\s+([ก-๙.]+)\s+(\d{4})\s+(\d{1,2}):(\d{2})/), mo, y, d;
+  if (m && TH_MON[m[2]]) { d = +m[1]; mo = TH_MON[m[2]]; y = +m[3]; }
+  else if ((m = t.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([AP]M)?/i)) && EN_MON[m[1].toLowerCase()]) {
+    mo = EN_MON[m[1].toLowerCase()]; d = +m[2]; y = +m[3]; let hh = +m[4]; if (m[6]) { hh %= 12; if (/p/i.test(m[6])) hh += 12; } m = [0, 0, 0, 0, hh, m[5]];
+  } else return '';
+  if (y > 2400) y -= 543;
+  return `${y}-${pad(mo)}-${pad(d)} ${pad(+m[4])}:${m[5]}`;
+}
+function parseOrders(text) {
+  const tk = String(text || '').split(/[\t\r\n]+/).map(x => x.trim()).filter(Boolean), out = [], seen = new Set();
+  for (let i = 0; i < tk.length; i++) {
+    const id = (tk[i].match(/^#(\d{6,})$/) || [])[1]; if (!id) continue;
+    const name = i > 0 ? tk[i - 1] : '';
+    let created = '', status = '', amount = null;
+    for (let j = i + 1; j < Math.min(tk.length, i + 8); j++) {
+      if (/^#\d{6,}$/.test(tk[j])) break;
+      if (!created) { const d = orderDate(tk[j]); if (d) { created = d; continue; } }
+      const a = tk[j].match(/^(?:฿|THB\s*)\s*([\d,]+(?:\.\d+)?)$/i) || tk[j].match(/^([\d,]+(?:\.\d+)?)\s*(?:฿|บาท|THB)$/i);
+      if (a) { amount = parseFloat(a[1].replace(/,/g, '')); break; }
+      if (created && !status) status = tk[j];
+    }
+    if (!created || amount === null || seen.has(id)) continue;
+    seen.add(id); out.push({id, name, created, status, amount});
+  }
+  return out;
+}
+let oRows = [];
+$('#oText').oninput = () => {
+  oRows = parseOrders($('#oText').value);
+  const paid = oRows.filter(o => PAID(o.status)), ds = oRows.map(o => o.created).sort();
+  $('#oMsg').textContent = $('#oText').value.trim() ? (oRows.length ? `พบคำสั่งซื้อ ${fmt(oRows.length)} รายการ (${dLabel(ds[0].slice(0, 10))} ถึง ${dLabel(ds.at(-1).slice(0, 10))}) ชำระแล้ว ${fmt(paid.length)} รายการ = ${fmt(paid.reduce((t, o) => t + o.amount, 0))} คน${$('#oPage').value ? '' : ' · เลือกสาขาก่อนบันทึก'}` : 'ไม่พบคำสั่งซื้อในข้อความ (ต้องคัดลอกจากหน้า "คำสั่งซื้อ" ทั้งหน้า)') : '';
+  $('#oGo').disabled = !oRows.length || !$('#oPage').value;
+};
+$('#oPage').onchange = () => $('#oText').oninput();
+$('#oGo').onclick = async () => {
+  if (!oRows.length || !$('#oPage').value) return; $('#oGo').disabled = true; $('#oMsg').textContent = 'กำลังบันทึก…';
+  try {
+    const r = await api('importOrders', {page_id: $('#oPage').value, rows: oRows});
+    $('#oMsg').textContent = `บันทึกแล้ว: สาขา${pname(r.page_id)} ใหม่ ${fmt(r.added)} รายการ อัปเดต ${fmt(r.changed)} รายการ${r.other ? ` · ข้าม ${fmt(r.other)} รายการที่เคยบันทึกเป็นสาขาอื่น` : ''}`;
+    $('#oText').value = ''; oRows = []; $('#lPage').value = r.page_id; renderLeads();
+  } catch (err) { $('#oMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; $('#oGo').disabled = false; }
+};
 $('#lMonth').onchange = $('#lPage').onchange = () => renderLeads();
 let lRows = null;
 function leadDate(v) {
@@ -942,7 +1039,7 @@ async function readLeads(file) {
   for (const r of all.slice(1)) {
     const created = leadDate(g(r, 'created')); if (!created) continue;
     const labels = g(r, 'labels'), stage = g(r, 'stage');
-    out.push({k: await sha([g(r, 'name'), g(r, 'phone'), g(r, 'created')].join('|')), created, source: g(r, 'source'), channel: g(r, 'channel'), stage,
+    out.push({k: await sha([g(r, 'name'), g(r, 'phone'), g(r, 'created')].join('|')), name: g(r, 'name'), created, source: g(r, 'source'), channel: g(r, 'channel'), stage,
       conv: /คอนเวอร์ชั่น|คอนเวอร์ชัน|convert/i.test(stage), owner: g(r, 'owner') || 'Unassigned', ad_id: (labels.match(/ad_id\.(\d+)/) || [])[1] || ''});
   }
   return out;
