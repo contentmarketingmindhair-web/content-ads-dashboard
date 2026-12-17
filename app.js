@@ -235,12 +235,13 @@ function setMode(m) {
   $('#cSave').textContent = editCode ? 'บันทึกการแก้ไข' : (m === 'new' ? 'อัปโหลดและโพสต์' : 'บันทึกคอนเทนต์');
 }
 document.querySelectorAll('[data-fm]').forEach(b => b.onclick = () => { setMode(b.dataset.fm); $('#cMsg').textContent = ''; });
+let fList = [];
 function resetForm() {
   const page = $('#fPage').value;
   $('#cForm').reset(); $('#fDate').value = today(); editCode = null; if (page) $('#fPage').value = page;
   $('#cForm').classList.remove('editing'); $('#cFormTitle').textContent = 'เพิ่มคอนเทนต์ใหม่';
   $('#fPostHint').textContent = 'วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้';
-  $('#fPrev').innerHTML = ''; $('#fAt').hidden = true; $('#cRes').hidden = true; $('#cRes').innerHTML = '';
+  setFiles([]); $('#fAt').hidden = true; $('#cRes').hidden = true; $('#cRes').innerHTML = '';
   syncAll(); setMode(fMode);
 }
 $('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); (fMode === 'new' ? $('#fFiles') : $('#fTitle')).focus(); };
@@ -265,15 +266,43 @@ document.querySelectorAll('[name=fWhen]').forEach(r => r.onchange = () => {
 });
 
 /* ไฟล์ */
+/* ไฟล์ที่เลือกเก็บไว้ใน fList ลากวางหรือกดเลือกเพิ่มได้หลายรอบ และกด × เพื่อเอาออกทีละไฟล์ */
+const OK_FILE = f => /^image\/(jpeg|png|webp|gif)$/.test(f.type) || f.type.startsWith('video/');
+function setFiles(fs) {
+  fList = fs.filter(OK_FILE).slice(0, 10);
+  const dt = new DataTransfer(); fList.forEach(f => dt.items.add(f)); $('#fFiles').files = dt.files;
+  showFiles();
+}
 $('#fFiles').onchange = () => {
-  const fs = [...$('#fFiles').files];
-  $('#fPrev').innerHTML = ''; 
-  for (const f of fs.slice(0, 10)) {
+  // ไฟล์ที่เลือกจากหน้าต่างเลือกไฟล์ ต่อท้ายไฟล์เดิม (ไม่ทับ)
+  const add = [...$('#fFiles').files].filter(f => !fList.some(g => g.name === f.name && g.size === f.size));
+  setFiles(fList.concat(add));
+};
+const drop = $('#fDrop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); if (ev === 'drop' || !drop.contains(e.relatedTarget)) drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => {
+  const fs = [...(e.dataTransfer?.files || [])], bad = fs.filter(f => !OK_FILE(f)).length;
+  setFiles(fList.concat(fs.filter(f => !fList.some(g => g.name === f.name && g.size === f.size))));
+  $('#cMsg').textContent = bad ? 'ข้ามไฟล์ที่ไม่ใช่รูปหรือวิดีโอ ' + bad + ' ไฟล์' : '';
+});
+// วางไฟล์พลาดนอกช่อง ไม่ให้เบราว์เซอร์เปิดไฟล์แทนหน้าเว็บ
+$('#cDlg').addEventListener('dragover', e => e.preventDefault());
+$('#cDlg').addEventListener('drop', e => e.preventDefault());
+function showFiles() {
+  const fs = fList;
+  $('#fDrop').classList.toggle('has', fs.length > 0);
+  $('#fDropT').textContent = fs.length ? 'เลือกแล้ว ' + fs.length + ' ไฟล์ ลากมาเพิ่มได้อีก' : 'ลากไฟล์มาวางตรงนี้';
+  $('#fPrev').innerHTML = '';
+  fs.forEach((f, i) => {
     const fig = document.createElement('figure'), u = URL.createObjectURL(f);
     const m = f.type.startsWith('video/') ? Object.assign(document.createElement('video'), {src: u, muted: true}) : Object.assign(document.createElement('img'), {src: u, alt: ''});
     const cap = document.createElement('figcaption'); cap.textContent = f.name;
-    fig.append(m, cap); $('#fPrev').append(fig);
-  }
+    const x = Object.assign(document.createElement('button'), {type: 'button', className: 'rm', title: 'เอาไฟล์นี้ออก', textContent: '×'});
+    x.setAttribute('aria-label', 'เอา ' + f.name + ' ออก');
+    x.onclick = () => setFiles(fList.filter((_, j) => j !== i));
+    fig.append(m, x, cap); $('#fPrev').append(fig);
+  });
   const vids = fs.filter(f => f.type.startsWith('video/')).length;
   if (vids) { if ($('#fType').value !== 'รีล') $('#fType').value = 'วิดีโอ'; }
   else if (fs.length) $('#fType').value = fs.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
@@ -324,7 +353,7 @@ async function publishNew() {
   const verb = at ? 'ตั้งเวลาโพสต์' : 'โพสต์';
   const msg = bad.length ? `${verb}สำเร็จ ${okN} เพจ ไม่สำเร็จ ${bad.length} เพจ` : `${verb}ลง ${okN} เพจแล้ว`;
   $('#cMsg').textContent = msg; toast(msg); renderAll();
-  if (!bad.length) { $('#fFiles').value = ''; $('#fPrev').innerHTML = ''; }
+  if (!bad.length) setFiles([]);
 }
 $('#cForm').addEventListener('submit', async e => {
   e.preventDefault(); if (busy) return;

@@ -196,7 +196,7 @@ dialog h3{margin:0;font-size:19px}
 .cform.editing #fMode{display:none}
 .fprev{display:flex;flex-wrap:wrap;gap:8px}
 .fprev:empty{display:none}
-.fprev figure{margin:0;width:84px;display:grid;gap:2px;font-size:11px;color:var(--mute)}
+.fprev figure{margin:0;width:84px;display:grid;gap:2px;font-size:11px;color:var(--mute);position:relative}
 .fprev img,.fprev video{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:var(--soft)}
 .fprev figcaption{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 fieldset.pick{border:1px solid var(--line);border-radius:12px;padding:8px 12px 12px;margin:0;display:grid;gap:8px;min-width:0}
@@ -211,3 +211,18 @@ label.chk.all{font-weight:600}
 .pres li.bad{color:light-dark(#b3261e,#ff8a80)}
 
 .cmore{grid-column:1/-1;font-size:14px}.cmore summary{cursor:pointer;color:var(--mute)}.cmore .crow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.cmore .crow .cact{margin-inline-start:auto;display:flex;gap:6px}
+
+/* ช่องลากวางไฟล์ */
+.flabel{font-size:14px;color:var(--mute)}
+.drop{position:relative;display:grid;justify-items:center;gap:4px;padding:26px 16px;text-align:center;border:2px dashed color-mix(in srgb,var(--mute) 45%,var(--line));border-radius:14px;background:var(--soft);color:var(--mute);cursor:pointer;transition:border-color .15s,background .15s}
+.drop:hover,.drop:focus-within{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 7%,var(--soft))}
+.drop.over{border-color:var(--acc);border-style:solid;background:color-mix(in srgb,var(--acc) 14%,var(--soft))}
+.drop svg{color:var(--acc);margin-bottom:2px}
+.drop b{color:var(--ink);font-size:16px;font-weight:600}
+.drop u{color:var(--acc);text-underline-offset:3px}
+.drop small{font-size:12px;margin-top:4px}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer;min-height:0;width:100%;height:100%}
+.drop.has{padding:14px 16px}
+.drop.has svg,.drop.has small{display:none}
+.fprev .rm{position:absolute;top:4px;right:4px;width:24px;height:24px;min-height:0;padding:0;border-radius:50%;border:0;background:rgb(0 0 0/.6);color:#fff;font-size:16px;line-height:24px}
+.fprev .rm:hover{background:rgb(0 0 0/.85)}

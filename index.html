@@ -102,8 +102,14 @@
     <button type="button" data-fm="new">โพสต์ใหม่จากเว็บ</button><button type="button" data-fm="log">บันทึกโพสต์ที่ลงแล้ว</button>
   </div>
   <div id="fNew" class="fnew">
-    <label>ไฟล์รูปหรือวิดีโอ<input type="file" id="fFiles" accept="image/jpeg,image/png,image/webp,image/gif,video/*" multiple></label>
-    <span class="mute">รูปได้สูงสุด 10 รูป (หลายรูปจะเป็นอัลบั้ม) หรือวิดีโอ 1 ไฟล์ ไม่เกิน 1 GB</span>
+    <span class="flabel">ไฟล์รูปหรือวิดีโอ</span>
+    <label class="drop" id="fDrop">
+      <input type="file" id="fFiles" accept="image/jpeg,image/png,image/webp,image/gif,video/*" multiple>
+      <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+      <b id="fDropT">ลากไฟล์มาวางตรงนี้</b>
+      <span>หรือ <u>กดเพื่อเลือกไฟล์</u></span>
+      <small>รูปได้สูงสุด 10 รูป (หลายรูปจะเป็นอัลบั้ม) หรือวิดีโอ 1 ไฟล์ ไม่เกิน 1 GB</small>
+    </label>
     <div id="fPrev" class="fprev"></div>
     <label>ข้อความโพสต์ (แคปชัน)<textarea id="fCaption" rows="5" placeholder="ข้อความที่จะขึ้นในโพสต์"></textarea></label>
     <fieldset class="pick"><legend>โพสต์ลงเพจ</legend>
