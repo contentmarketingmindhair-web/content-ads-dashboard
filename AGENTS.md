@@ -6,7 +6,7 @@
 ## 1. หลังโพสต์คอนเทนต์ลงเพจ ต้องบันทึกทุกครั้ง
 1. `tools/cad.sh pages` เพื่อหา `page_id` ของสาขาที่โพสต์
 2. โพสต์เสร็จแล้วเอา Post ID ที่ Facebook ตอบกลับ (รูปแบบ `<page_id>_<post_id>`) และลิงก์โพสต์
-3. `tools/cad.sh logContent '<json>'` ฟิลด์: `date` (yyyy-mm-dd), `page_id`, `type` (รูปภาพ/วิดีโอ/รีล/อัลบั้ม/ไลฟ์/อื่นๆ), `title`, `product`, `url`, `post_id`, `by` (ชื่อคนที่สั่งงาน), `note`
+3. `tools/cad.sh logContent '<json>'` ฟิลด์: `date` (yyyy-mm-dd), `page_id`, `type` (ประเภทคอนเทนต์ เลือกจาก `tools/cad.sh types` เช่น รูปทรงผม/วิดีโอทรงผม/รีวิว), `title`, `product`, `url`, `post_id`, `by` (ชื่อคนที่สั่งงาน), `note`
 4. แจ้งรหัสคอนเทนต์ที่ได้ (เช่น `C2612-003`) ให้คนสั่งงาน ถ้า `ok:false` ต้องแจ้งคนสั่งงานทันที ห้ามเงียบ
 5. ถ้าตอบ `duplicate: true` แปลว่าโพสต์นี้บันทึกไว้แล้ว ไม่ต้องทำซ้ำ
 

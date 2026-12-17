@@ -160,7 +160,7 @@ function chg(cur, prev, better = 'up') {
   const cls = better === 'none' ? '' : ((better === 'up') === (p >= 0) ? 'up' : 'dn');
   return `<small class="${cls}">${p >= 0 ? '+' : ''}${p.toFixed(0)}% จากเดือนก่อน</small>`;
 }
-const thumb = (c, cls = '') => { const u = safeUrl(c.thumb); const t = c.type === 'รีล' || c.type === 'วิดีโอ' ? '<span class="play" aria-hidden="true">▶</span>' : ''; return u ? `<a class="th ${cls}" href="${esc(fbUrl(c.url) || u)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">${t}</a>` : `<span class="th none ${cls}" aria-hidden="true">ไม่มีรูป</span>`; };
+const thumb = (c, cls = '') => { const u = safeUrl(c.thumb); const t = /วิดีโอ|รีล/.test(c.type || '') ? '<span class="play" aria-hidden="true">▶</span>' : ''; return u ? `<a class="th ${cls}" href="${esc(fbUrl(c.url) || u)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">${t}</a>` : `<span class="th none ${cls}" aria-hidden="true">ไม่มีรูป</span>`; };
 addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.closest('.th')) { i.closest('.th').classList.add('none'); i.remove(); } }, true);
 /* ลิงก์โพสต์: แบบเก่า facebook.com/<page>_<post> เปิดในแอป Facebook บนมือถือไม่ได้ เปลี่ยนเป็น facebook.com/<page>/posts/<post> */
 const fbUrl = u => { const m = String(u || '').match(/^https:\/\/www\.facebook\.com\/(\d+)_(\d+)\/?$/); return m ? `https://www.facebook.com/${m[1]}/posts/${m[2]}` : safeUrl(u); };
@@ -372,9 +372,7 @@ function showFiles() {
     $('#fPrev').append(fig);
   });
   syncIg();
-  const vids = fs.filter(f => f.type.startsWith('video/')).length;
-  if (vids) { if ($('#fType').value !== 'รีล') $('#fType').value = 'วิดีโอ'; }
-  else if (fs.length) $('#fType').value = fs.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
+  $('#fReelL').hidden = !fs.some(f => f.type.startsWith('video/'));
 };
 const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
 function putFile(url, file, onPct) {
@@ -423,7 +421,6 @@ function clearPublishForm() {
   ['#fCaption', '#fTitle', '#fProduct', '#fNote', '#fAt'].forEach(k => { $(k).value = ''; });
   $('#fPages').querySelectorAll('input').forEach(i => { i.checked = false; }); syncAll();
   $('[name=fWhen][value=now]').checked = true; $('#fAt').hidden = true; $('#fIg').checked = false; syncIg();
-  $('#fType').value = 'รูปภาพ';
 }
 /* ประวัติการโพสต์จากเว็บ */
 let histSeq = 0;
@@ -523,7 +520,7 @@ async function publishNew() {
   }
   const igN = $('#fIg').checked ? pages.filter(igOf).length : 0;
   $('#cMsg').textContent = `กำลังโพสต์ลง ${pages.length} เพจ${igN ? ` และไอจี ${igN} บัญชี` : ''}… (อาจใช้เวลา 1–4 นาที อย่าปิดหน้านี้)`;
-  const res = await api('publishContent', {pages, files: up, type: $('#fType').value, caption, title: $('#fTitle').value.trim(),
+  const res = await api('publishContent', {pages, files: up, type: $('#fType').value, reel: $('#fReel').checked, caption, title: $('#fTitle').value.trim(),
     product: $('#fProduct').value.trim(), note: $('#fNote').value.trim(), at, ig: $('#fIg').checked, split});
   for (const r of res) if (r.ok && r.content) D.contents.push(r.content);
   const okN = res.filter(r => r.ok).length, bad = res.filter(r => !r.ok);
@@ -564,8 +561,28 @@ function toast(t) {
 
 /* ปฏิทิน */
 let cView = store.get('cad_cview') || 'cal', selDay = today();
-const TYPE_COLOR = {'รูปภาพ': 't1', 'วิดีโอ': 't2', 'รีล': 't3', 'อัลบั้ม': 't4', 'ไลฟ์': 't5', 'อื่นๆ': 't6'};
-const typeDot = t => `<i class="dot ${TYPE_COLOR[t] || 't6'}" aria-hidden="true"></i>`;
+/* ประเภทคอนเทนต์: รายการจากหลังบ้าน (แท็บ Types) สีตามลำดับในรายการ ประเภทเก่าที่ไม่อยู่ในรายการเป็นสีเทา */
+const DEF_TYPES = ['รูปทรงผม', 'วิดีโอทรงผม', 'รีวิว', 'รูปคอนทราส', 'วิดีโอคอนทราส', 'รูปGEN'];
+const typeList = () => (D && D.types && D.types.length ? D.types : DEF_TYPES);
+const typeDot = t => { const i = typeList().indexOf(t); return `<i class="dot ${i >= 0 ? 't' + (i % 10 + 1) : 'tx'}" aria-hidden="true"></i>`; };
+function fillTypes(extra) {
+  const sel = $('#fType'), cur = sel.value, ls = typeList().slice();
+  if (extra && !ls.includes(extra)) ls.push(extra);
+  sel.innerHTML = ls.map(t => `<option>${esc(t)}</option>`).join('');
+  if (ls.includes(cur)) sel.value = cur;
+}
+$('#fTypeAdd').onclick = () => { const b = $('#fTypeNew'); b.hidden = !b.hidden; $('#fTypeAdd').setAttribute('aria-expanded', !b.hidden); if (!b.hidden) $('#fTypeName').focus(); };
+async function saveType() {
+  const n = $('#fTypeName').value.replace(/\s+/g, ' ').trim(); if (!n) return;
+  $('#fTypeSave').disabled = true;
+  try {
+    D.types = await api('addType', n); fillTypes(); $('#fType').value = n;
+    $('#fTypeName').value = ''; $('#fTypeNew').hidden = true; $('#fTypeAdd').setAttribute('aria-expanded', 'false'); toast('เพิ่มประเภท "' + n + '" แล้ว');
+  } catch (e) { $('#cMsg').textContent = 'เพิ่มประเภทไม่สำเร็จ: ' + e.message; }
+  $('#fTypeSave').disabled = false;
+}
+$('#fTypeSave').onclick = saveType;
+$('#fTypeName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveType(); } });
 document.querySelectorAll('[data-cv]').forEach(b => b.onclick = () => { cView = b.dataset.cv; store.set('cad_cview', cView); selDay = cView === 'cal' && calMonth() === thisMonth() ? today() : ''; renderContent(); });
 function calMonth() { return $('#cMonth').value || thisMonth(); }
 function shiftMonth(k) {
@@ -614,6 +631,7 @@ $('#cCal').addEventListener('click', e => {
 });
 
 function renderContent() {
+  fillTypes();
   fillSelect($('#fPage'), D.pages.map(p => [p.page_id, p.short]));
   renderPagePick();
   fillSelect($('#cPage'), D.pages.map(p => [p.page_id, p.short]));
@@ -671,7 +689,7 @@ $('#cList').addEventListener('click', async e => {
   if (br) openBrief(br.dataset.brief);
   if (ed) {
     const c = D.contents.find(x => x.code === ed.dataset.edit); if (!c) return; editCode = c.code;
-    $('#fDate').value = c.date; $('#fType').value = c.type || 'รูปภาพ'; $('#fPage').value = c.page_id; $('#fTitle').value = c.title;
+    $('#fDate').value = c.date; fillTypes(c.type); $('#fType').value = c.type || ''; $('#fPage').value = c.page_id; $('#fTitle').value = c.title;
     $('#fProduct').value = c.product; $('#fUrl').value = c.url; $('#fPostId').value = c.post_id; $('#fNote').value = c.note;
     $('#cForm').classList.add('editing'); setMode(fMode); $('#cRes').hidden = true;
     $('#cFormTitle').textContent = 'แก้ไข ' + c.code; $('#cMsg').textContent = '';
