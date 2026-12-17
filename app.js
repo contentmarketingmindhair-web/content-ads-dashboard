@@ -87,14 +87,18 @@ async function imgHash(url) {
 const ham = (a, b) => { if (a.length !== b.length) return 999; let n = 0; for (let i = 0; i < a.length; i++) { let v = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (v) { n += v & 1; v >>= 1; } } return n; };
 function seedHashes(list) { for (const [id, h] of list) if (id && h && h.length === IH_W * IH_W / 4 && !IH[id]) IH[id] = h; }
 /** คำนวณรหัสรูปที่ยังไม่มี (ทีละ 6 รูป) เสร็จแล้วเรียก done เพื่อวาดใหม่ */
+const ihWait = new Set();
 function ensureHashes(items, done) {
   const todo = items.filter(x => x.id && x.url && !IH[x.id] && !ihFail.has(x.id) && !ihBusy.has(x.id));
+  // รูปที่อีกหน้ากำลังคำนวณอยู่: รอแล้ววาดหน้านี้ใหม่ด้วยเมื่อเสร็จ
+  if (items.some(x => x.id && ihBusy.has(x.id))) ihWait.add(done);
   if (!todo.length) return;
   todo.forEach(x => ihBusy.add(x.id));
   let i = 0;
   const work = async () => { while (i < todo.length) { const x = todo[i++]; try { IH[x.id] = await imgHash(x.url); ihSend.push({id: x.id, h: IH[x.id]}); } catch { ihFail.add(x.id); } ihBusy.delete(x.id); } };
   Promise.all(Array.from({length: 6}, work)).then(() => {
     store.set(IH_KEY, JSON.stringify(IH));
+    const w = [...ihWait].filter(f => f !== done); ihWait.clear(); w.forEach(f => { try { f(); } catch {} });
     clearTimeout(ihTimer);
     ihTimer = setTimeout(() => { const l = ihSend.splice(0); if (l.length) api('saveHashes', l).catch(() => {}); }, 1500);
     done();
@@ -153,7 +157,7 @@ function fillSelect(sel, opts, keep) {
   sel.innerHTML = head + opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
   if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
 }
-const stTag = s => `<span class="tag ${s === 'กำลังยิง' ? 'go' : s === 'เลือกยิงแล้ว' ? 'pick' : s === 'รอยิงแอด' ? 'wait' : ''}">${esc(s || 'รอยิงแอด')}</span>`;
+const stTag = s => `<span class="tag ${s === 'กำลังยิง' ? 'go' : s === 'เลือกยิงแล้ว' ? 'pick' : s === 'รอยิงแอด' ? 'wait' : s === 'หยุดยิง' ? 'stop' : ''}">${esc(s || 'รอยิงแอด')}</span>`;
 function chg(cur, prev, better = 'up') {
   if (cur == null || !prev) return '';
   const p = (cur - prev) / prev * 100; if (!isFinite(p)) return '';
@@ -709,6 +713,7 @@ function notYetLive(c) {
   if (m) return new Date(y, m[2] - 1, +m[1], +m[3], +m[4]) > new Date();
   return (c.date || '') > today();
 }
+const aOpen = new Set();   // หมวดที่กางไว้ในเมนูทีมยิงแอด
 function renderAds() {
   fillSelect($('#aPage'), D.pages.map(p => [p.page_id, p.short]));
   const live = D.contents.filter(c => !notYetLive(c)), waiting = D.contents.length - live.length;
@@ -721,21 +726,55 @@ function renderAds() {
   const cnt = {}; live.forEach(c => { if (!pg || c.page_id === pg) cnt[c.status || 'รอยิงแอด'] = (cnt[c.status || 'รอยิงแอด'] || 0) + 1; });
   $('#aSum').innerHTML = ['เลือกยิงแล้ว', 'กำลังยิง', 'รอยิงแอด'].map(s => `<button type="button" class="chip btn${st === s ? ' strong' : ''}" data-st="${esc(s)}">${esc(s)} <b>${fmt(cnt[s] || 0)}</b></button>`).join('')
     + (waiting ? `<span class="chip mute" title="โพสต์ที่ตั้งเวลาไว้ จะขึ้นในรายการนี้เมื่อถึงเวลาโพสต์">รอถึงเวลาโพสต์ ${fmt(waiting)} (ซ่อนไว้)</span>` : '');
-  $('#aTbl').innerHTML = list.length ? `<thead><tr><th>รหัส</th><th>คอนเทนต์</th><th>บรีฟ</th><th>Post ID สำหรับยิงแอด</th><th>Ad ID</th><th>สถานะ</th><th class="n">ผลรวม</th><th></th></tr></thead><tbody>${
-    list.map(c => { const a = agg(tot[c.code] || []); const b = c.brief || {};
+  // รวมคอนเทนต์ที่รูปเหมือนกัน (ลงหลายสาขา) เป็นหมวด หัวหมวดบอกจำนวนแต่ละสถานะ กดเพื่อกางดูทีละโพสต์
+  const same = $('#aSame').checked, groups = [], gi = {};
+  let grp = {};
+  if (same) {
+    seedHashes(D.contents.map(c => [c.post_id, c.ihash]));
+    ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderAds);
+    grp = simGroups(list.map(c => ({k: c.code, h: IH[c.post_id]})));
+  }
+  for (const c of list) { const k = same ? grp[c.code] : c.code; if (gi[k] !== undefined) groups[gi[k]].push(c); else { gi[k] = groups.length; groups.push([c]); } }
+  const ST_ORDER = ['กำลังยิง', 'เลือกยิงแล้ว', 'รอยิงแอด', 'หยุดยิง', 'ไม่ยิง'];
+  const stCls = s => s === 'กำลังยิง' ? 'go' : s === 'เลือกยิงแล้ว' ? 'pick' : s === 'รอยิงแอด' ? 'wait' : s === 'หยุดยิง' ? 'stop' : '';
+  const head = g => {
+    const c = g.find(x => x.thumb) || g[0], k = 'g' + c.code, open = aOpen.has(k);
+    const n = {}; g.forEach(x => { const s = x.status || 'รอยิงแอด'; n[s] = (n[s] || 0) + 1; });
+    const sts = Object.keys(n).sort((a, b) => (ST_ORDER.indexOf(a) + 99) % 99 - (ST_ORDER.indexOf(b) + 99) % 99);
+    const sum = agg(g.flatMap(x => tot[x.code] || [])), brs = new Set(g.map(x => x.page_id)).size, days = [...new Set(g.map(x => x.date))].sort();
+    return `<tr class="agrp${open ? ' open' : ''}" data-g="${esc(k)}" tabindex="0" aria-expanded="${open}"><td><span class="caret" aria-hidden="true">▸</span> <b>${fmt(brs)} สาขา</b><br><small class="mute">${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</small></td>
+      <td colspan="5"><div class="withth">${thumb(c, 'sm')}<div><div class="clamp2"><b>${esc(c.title || '(ไม่มีข้อความ)')}</b></div><div class="sttags">${sts.map(s => `<span class="tag ${stCls(s)}">${esc(s)} ${fmt(n[s])}</span>`).join('')}</div></div></div></td>
+      <td class="n">${sum.spend || sum.bookings ? `${fmt(sum.bookings)} จอง<br><small class="mute">${baht(sum.spend)} · ${fmt(sum.msgs)} ทัก</small>` : '–'}</td><td><small class="mute">${open ? 'ซ่อน' : 'ดูทีละสาขา'}</small></td></tr>`;
+  };
+  const rowsOf = g => {
+    if (g.length < 2) return row(g[0], '');
+    const k = 'g' + (g.find(x => x.thumb) || g[0]).code;
+    return head(g) + g.map(c => row(c, `agch${aOpen.has(k) ? '' : ' hide'}" data-p="${esc(k)}`)).join('');
+  };
+  const row = (c, cls) => { const a = agg(tot[c.code] || []); const b = c.brief || {};
       const brief = c.pick ? `${esc(b.objective || '')}${b.budget ? ' · ฿' + fmt(b.budget) + '/วัน' : ''}${b.days ? ' · ' + fmt(b.days) + ' วัน' : ''}<br><small class="mute">${b.new_audience ? 'ให้ AI คิดกลุ่มใหม่' : esc(b.audience_name || 'ยังไม่เลือกกลุ่ม')}</small>` : '<span class="mute">–</span>';
-      return `<tr><td><span class="code">${esc(c.code)}</span><br><small class="mute">${dLabel(c.date)}</small></td>
+      return `<tr class="${cls}"><td><span class="code">${esc(c.code)}</span><br><small class="mute">${dLabel(c.date)}</small></td>
       <td style="min-width:300px"><div class="withth">${thumb(c, 'sm')}<div><div class="clamp2">${rowLink(c)}</div><small class="mute">${esc(pname(c.page_id))}${c.product ? ' · ' + esc(c.product) : ''}</small>${c.note ? `<small class="clamp2">หมายเหตุ: ${esc(c.note)}</small>` : ''}</div></div></td>
       <td>${brief}</td>
       <td>${c.post_id ? `<div class="idbox"><code>${esc(c.post_id)}</code><button class="sm" data-copy="${esc(c.post_id)}">คัดลอก</button></div>` : '<span class="tag wait">ยังไม่มี Post ID</span>'}</td>
       <td class="mono" style="font-size:13px">${esc(c.ad_ids.split(',').join(', ')) || '–'}</td><td>${stTag(c.status)}</td>
       <td class="n">${a.spend || a.bookings ? `${fmt(a.bookings)} จอง<br><small class="mute">${baht(a.spend)} · ${fmt(a.msgs)} ทัก</small>` : '–'}</td>
-      <td><button class="sm pri" data-brief="${esc(c.code)}">${D.me.team === 'content' ? 'บรีฟ' : 'บรีฟ / แอด'}</button></td></tr>`; }).join('')
+      <td><button class="sm pri" data-brief="${esc(c.code)}">${D.me.team === 'content' ? 'บรีฟ' : 'บรีฟ / แอด'}</button></td></tr>`; };
+  $('#aTbl').innerHTML = list.length ? `<thead><tr><th>รหัส</th><th>คอนเทนต์</th><th>บรีฟ</th><th>Post ID สำหรับยิงแอด</th><th>Ad ID</th><th>สถานะ</th><th class="n">ผลรวม</th><th></th></tr></thead><tbody>${
+    groups.map(rowsOf).join('')
   }</tbody>` : '<tbody><tr><td class="empty" style="border:0">ไม่พบคอนเทนต์ที่ตรงกับตัวกรอง</td></tr></tbody>';
 }
 $('#aSum').addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (!b) return; $('#aSt').value = $('#aSt').value === b.dataset.st ? '' : b.dataset.st; renderAds(); });
-$('#aQ').oninput = renderAds; $('#aSt').onchange = renderAds; $('#aPage').onchange = renderAds;
+$('#aQ').oninput = renderAds; $('#aSt').onchange = renderAds; $('#aPage').onchange = renderAds; $('#aSame').onchange = renderAds;
+function toggleGrp(tr) {
+  const k = tr.dataset.g, open = !aOpen.has(k);
+  if (open) aOpen.add(k); else aOpen.delete(k);
+  tr.classList.toggle('open', open); tr.setAttribute('aria-expanded', open); tr.lastElementChild.innerHTML = `<small class="mute">${open ? 'ซ่อน' : 'ดูทีละสาขา'}</small>`;
+  $('#aTbl').querySelectorAll('tr[data-p]').forEach(r => { if (r.dataset.p === k) r.classList.toggle('hide', !open); });
+}
+$('#aTbl').addEventListener('keydown', e => { const g = e.target.closest('tr.agrp'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleGrp(g); } });
 $('#aTbl').addEventListener('click', async e => {
+  const g = e.target.closest('tr.agrp'); if (g && !e.target.closest('a,button')) { toggleGrp(g); return; }
   const c = e.target.closest('[data-copy]');
   if (c) { try { await navigator.clipboard.writeText(c.dataset.copy); c.textContent = 'คัดลอกแล้ว'; } catch { c.textContent = 'คัดลอกไม่ได้'; } setTimeout(() => { if (c.isConnected) c.textContent = 'คัดลอก'; }, 1800); }
   const b = e.target.closest('[data-brief]'); if (b) openBrief(b.dataset.brief);

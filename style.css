@@ -361,3 +361,11 @@ details.fix .btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .ftrow select,.ftrow input{flex:1;min-width:0}
 .ftrow button{flex:none;min-width:44px}
 .dot.t6{background:#84cc16}.dot.t7{background:#10b981}.dot.t8{background:#8b5cf6}.dot.t9{background:#14b8a6}.dot.t10{background:#f97316}.dot.tx{background:#94a3b8}
+tr.agrp{cursor:pointer;background:var(--soft)}
+tr.agrp:hover{filter:brightness(.98)}
+tr.agrp .caret{display:inline-block;transition:transform .15s;color:var(--mute)}
+tr.agrp.open .caret{transform:rotate(90deg)}
+tr.agrp .sttags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+tr.agch td:first-child{padding-left:22px}
+tr.agch.hide{display:none}
+.tag.stop{background:rgba(229,72,77,.14);color:#e5484d}
