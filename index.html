@@ -96,7 +96,7 @@
 </section>
 
 <!-- content form dialog -->
-<dialog id="cDlg"><form class="cform" id="cForm" autocomplete="off">
+<dialog id="cDlg"><div class="cbody"><form class="cform" id="cForm" autocomplete="off">
   <h3 id="cFormTitle">เพิ่มคอนเทนต์ใหม่</h3>
   <div class="seg wide" id="fMode" role="group" aria-label="วิธีเพิ่มคอนเทนต์">
     <button type="button" data-fm="new">โพสต์ใหม่จากเว็บ</button><button type="button" data-fm="log">บันทึกโพสต์ที่ลงแล้ว</button>
@@ -111,7 +111,7 @@
       <small>รูปได้สูงสุด 10 รูป (หลายรูปจะเป็นอัลบั้ม) หรือวิดีโอ 1 ไฟล์ ไม่เกิน 1 GB</small>
     </label>
     <div id="fPrev" class="fprev"></div>
-    <label>ข้อความโพสต์ (แคปชัน)<textarea id="fCaption" rows="5" placeholder="ข้อความที่จะขึ้นในโพสต์"></textarea></label>
+    <label class="fcap">ข้อความโพสต์ (แคปชัน)<textarea id="fCaption" rows="5" placeholder="ข้อความที่จะขึ้นในโพสต์"></textarea></label>
     <fieldset class="pick"><legend>โพสต์ลงเพจ</legend>
       <label class="chk all"><input type="checkbox" id="fAll"> เลือกทุกเพจ</label>
       <div id="fPages" class="pgrid"></div>
@@ -129,20 +129,26 @@
     <label>ประเภท<select id="fType"><option>รูปภาพ</option><option>วิดีโอ</option><option>รีล</option><option>อัลบั้ม</option><option>ไลฟ์</option><option>อื่นๆ</option></select></label>
   </div>
   <label class="logonly">เพจ (สาขา)<select id="fPage"></select></label>
-  <label>หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" maxlength="300" placeholder="ถ้าเว้นว่าง จะใช้บรรทัดแรกของแคปชัน"></label>
-  <label>บริการ / สินค้า<input id="fProduct" list="prodList" placeholder="เช่น ทำสีผม ดัดผมชาย ทรีตเม้นต์"></label>
+  <label class="third">หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" maxlength="300" placeholder="ถ้าเว้นว่าง จะใช้บรรทัดแรกของแคปชัน"></label>
+  <label class="third">บริการ / สินค้า<input id="fProduct" list="prodList" placeholder="เช่น ทำสีผม ดัดผมชาย ทรีตเม้นต์"></label>
   <datalist id="prodList"></datalist>
   <label class="logonly">ลิงก์โพสต์<input id="fUrl" type="url" placeholder="https://www.facebook.com/..."></label>
   <label class="logonly">Post ID (ID สำหรับยิงแอด)<input id="fPostId" class="mono" inputmode="numeric" placeholder="เช่น 104344895392053_123456789012345"></label>
   <span class="mute logonly" id="fPostHint">วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้</span>
   <label>หมายเหตุถึงทีมยิงแอด<textarea id="fNote"></textarea></label>
+  <span class="mute" id="cMsg" role="status"></span>
   <div class="acts">
     <button type="button" id="cCancel">ปิด</button>
     <button class="pri" id="cSave">บันทึกคอนเทนต์</button>
   </div>
-  <span class="mute" id="cMsg" role="status"></span>
+</form>
+<aside class="cside" id="cSide">
   <div class="pres" id="cRes" hidden></div>
-</form></dialog>
+  <section class="hist">
+    <div class="histhead"><h4>ประวัติการโพสต์</h4><button type="button" class="link" id="cHistRe">รีเฟรช</button></div>
+    <div id="cHist"><p class="mute">กำลังโหลด…</p></div>
+  </section>
+</aside></div></dialog>
 
 <!-- ===== Ads team ===== -->
 <section id="v-ads" hidden>
