@@ -344,3 +344,6 @@ details.fix li>div:first-child{flex:1 1 auto;min-width:0;display:grid}
 details.fix li small{color:var(--mute);font-size:13px}
 details.fix .btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 @media (max-width:560px){details.fix li{flex-wrap:wrap}details.fix .btns{width:100%;justify-content:stretch}details.fix .btns>*{flex:1 1 0}}
+.fixlink{margin:14px 0 0}
+.fixlink a{display:block;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,light-dark(#d97706,#fbbf24) 12%,transparent);color:light-dark(#92400e,#fcd34d);font-weight:600;text-decoration:none}
+.fixlink a:hover{text-decoration:underline}
