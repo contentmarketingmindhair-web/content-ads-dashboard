@@ -112,7 +112,7 @@ function simGroups(items) {
 }
 
 /* ---------------- routing / roles ---------------- */
-const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh', 'leads', 'orders'];
+const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh', 'leads', 'orders', 'fix'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
 function route() {
   if (!D) return;
@@ -995,24 +995,8 @@ function renderCases(r, m, pg) {
       <input id="oQ" type="search" placeholder="ค้นหาชื่อลูกค้าหรือแอดมิน (ทั้งเดือน)" value="${esc(caseQ)}" style="max-width:300px"></div>
       <div class="scroll"><table class="stack"><thead><tr><th>ลูกค้า</th>${pg ? '' : '<th>สาขา</th>'}<th>เวลา</th><th class="n">คน</th><th>สถานะ</th><th>แอดมิน</th><th>มาจาก</th></tr></thead><tbody>${
       list.map(o => `<tr${BOOKED(o) ? '' : ' class="mute"'}><td><a href="${ordUrl(o)}" target="_blank" rel="noopener" title="เปิดคำสั่งซื้อใน Business Suite">${esc(o.name)}</a><br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(q ? dLabel(o.at.slice(0, 10)) + ' ' + o.at.slice(11) : o.at.slice(11))}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}${PAID(o.status) && o.owner && !o.conv ? '<br><small class="bad">แชตยังไม่เปลี่ยนระยะ ยังไม่นับ</small>' : ''}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}</td><td>${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
-    // ต้องแก้ไข: แยกเป็นกลุ่ม แต่ละรายการมีปุ่มเปิดคำสั่งซื้อ/แชตใน Business Suite
-    if (lost.length || wait.length || r.noOrder.length) {
-      const dd = x => dLabel(x.slice(0, 10)), who = o => esc(nick(o) || 'ยังไม่มีคนรับ');
-      const grp = (open, tone, title, how, items) => `<details class="fix ${tone}"${open ? ' open' : ''}><summary><b>${title}</b><span class="cnt">${fmt(items.length)}</span></summary><p class="how">${how}</p><ul>${items.join('')}</ul></details>`;
-      const item = (name, meta, btns) => `<li><div><b>${esc(name)}</b><small>${meta}</small></div><div class="btns">${btns}</div></li>`;
-      const ordBtn = (o, label) => `<a class="btn sm pri" href="${ordUrl(o)}" target="_blank" rel="noopener">${label}</a>`;
-      h += `<h3 style="margin:18px 0 8px;font-size:15px">ต้องแก้ไข <small class="mute" style="font-weight:400">กดปุ่มเพื่อเปิดใน Business Suite (คอมหรือมือถือ) แก้แล้วอัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าใหม่</small></h3>`;
-      if (wait.length) h += grp(1, 'warn', `ชำระแล้ว แต่แชตยังไม่เปลี่ยนระยะ (ยังไม่นับ ${fmt(ppl(wait))} คน)`,
-        'กด "เปิดแชต" แล้วกด "ส่งข้อความ" ในหน้าคำสั่งซื้อ จากนั้นเปลี่ยนระยะของแชตเป็น "สร้างคอนเวอร์ชั่นแล้ว"',
-        wait.map(o => item(o.name, `${who(o.owner)} · ${esc(dd(o.at))} · ${fmt(o.amount)} คน`, ordBtn(o, 'เปิดแชต'))));
-      if (lost.length) h += grp(1, 'bad', `ชำระแล้ว แต่หาแชตในศูนย์ข้อมูลไม่เจอ (ยังไม่นับ ${fmt(ppl(lost))} คน)`,
-        'ชื่อในคำสั่งซื้อไม่ตรงกับชื่อแชต หรือยังไม่ได้อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าล่าสุด กด "เปิดคำสั่งซื้อ" แล้วกด "ส่งข้อความ" เพื่อดูแชตของลูกค้าคนนี้',
-        lost.map(o => item(o.name, `${esc(dd(o.at))} · ${fmt(o.amount)} คน · #${esc(o.id)}`, ordBtn(o, 'เปิดคำสั่งซื้อ'))));
-      if (r.noOrder.length) h += grp(!wait.length && !lost.length, 'info', 'แชตเปลี่ยนระยะแล้ว แต่ยังไม่มีคำสั่งซื้อ',
-        'แอดมินอาจลืมสร้างคำสั่งซื้อ หรือยังไม่ได้วางคำสั่งซื้อของช่วงนี้ กด "เปิดกล่องข้อความ" แล้วค้นหาชื่อลูกค้า (กด "คัดลอกชื่อ" ไว้วางในช่องค้นหา)',
-        r.noOrder.map(l => item(l.name, `${who(l.owner)} · ทักมา ${esc(dd(l.at))}${pg ? '' : ' · ' + esc(pname(l.page_id))}`,
-          `<button class="sm cp" data-cp="${esc(l.name)}">คัดลอกชื่อ</button><a class="btn sm" href="${inboxUrl(l.page_id)}" target="_blank" rel="noopener">เปิดกล่องข้อความ</a>`)));
-    }
+    const nFix = wait.length + lost.length + r.noOrder.length;
+    if (nFix) h += `<p class="fixlink"><a href="#fix">มี ${fmt(nFix)} รายการที่ต้องแก้ไข (ยังไม่นับเป็นยอดจอง ${fmt(ppl(wait) + ppl(lost))} คน) ดูในเมนู "ต้องแก้ไข" ›</a></p>`;
   }
   const warn = [];
   if (noOrd.length && noOrd.length < pages.length) warn.push(`ยังไม่เคยวางคำสั่งซื้อ: ${noOrd.map(pname).join(', ')}`);
@@ -1020,9 +1004,51 @@ function renderCases(r, m, pg) {
   if (warn.length) h += `<p class="mute" style="font-size:13px;margin:10px 0 0">${warn.map(esc).join('<br>')}</p>`;
   $('#oBox').innerHTML = h;
   $('#oBox').querySelectorAll('tr[data-day]').forEach(tr => { tr.onclick = tr.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault?.(); caseDay = tr.dataset.day; caseQ = ''; renderCases(r, m, pg); }; });
-  $('#oBox').querySelectorAll('button.cp').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.cp); b.textContent = 'คัดลอกแล้ว'; } catch { b.textContent = b.dataset.cp; } setTimeout(() => b.textContent = 'คัดลอกชื่อ', 1800); });
   const qi = $('#oQ'); if (qi) qi.oninput = () => { caseQ = qi.value; const pos = qi.selectionStart; renderCases(r, m, pg); const n = $('#oQ'); n.focus(); n.setSelectionRange(pos, pos); };
 }
+/* ---------- เมนู "ต้องแก้ไข": รายการที่ยังไม่นับเป็นยอดจอง พร้อมปุ่มเปิดใน Business Suite ---------- */
+let fixSeq = 0, fixData = null;
+function renderFixMenu() {
+  const ms = [...new Set([thisMonth(), ...(D.leads || []).map(r => r.month)])].filter(Boolean).sort().reverse();
+  fillSelect($('#fxMonth'), ms.map(m => [m, mLong(m)]), $('#fxMonth').value || ms[0]);
+  fillSelect($('#fxBranch'), D.pages.map(p => [p.page_id, p.short]), $('#fxBranch').value);
+  loadFix();
+}
+async function loadFix() {
+  const m = $('#fxMonth').value, pg = $('#fxBranch').value, my = ++fixSeq;
+  if (!m) return;
+  try { const r = await api('leadCases', {month: m, page_id: pg}); if (my === fixSeq) { fixData = {r, m, pg}; renderFix(); } }
+  catch (e) { if (my === fixSeq) $('#fxBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
+}
+function renderFix() {
+  if (!fixData) return;
+  const {r, m, pg} = fixData, adm = $('#fxAdmin').value;
+  const paid = r.orders.filter(o => PAID(o.status)), ppl = xs => xs.reduce((t, o) => t + num(o.amount), 0);
+  const okA = o => !adm || (nick(o) || 'ยังไม่มีคนรับ') === adm;
+  const waitAll = paid.filter(o => o.owner && !o.conv), lost = paid.filter(o => !o.owner), noOrdAll = r.noOrder;
+  fillSelect($('#fxAdmin'), [...new Set([...waitAll, ...noOrdAll].map(o => nick(o.owner) || 'ยังไม่มีคนรับ'))].sort().map(n => [n, n]), adm);
+  const wait = waitAll.filter(o => okA(o.owner)), noOrd = noOrdAll.filter(l => okA(l.owner)), lostV = adm ? [] : lost;
+  $('#fxTitle').textContent = `ต้องแก้ไข · ${mLong(m)}${pg ? ' · ' + pname(pg) : ''}${adm ? ' · ' + adm : ''}`;
+  const dd = x => dLabel(x.slice(0, 10)), who = o => esc(nick(o) || 'ยังไม่มีคนรับ'), br = id => pg ? '' : ' · ' + esc(pname(id));
+  const grp = (tone, title, how, items) => `<details class="fix ${tone}" open><summary><b>${title}</b><span class="cnt">${fmt(items.length)}</span></summary><p class="how">${how}</p><ul>${items.join('')}</ul></details>`;
+  const item = (name, meta, btns) => `<li><div><b>${esc(name)}</b><small>${meta}</small></div><div class="btns">${btns}</div></li>`;
+  const ordBtn = (o, label) => `<a class="btn sm pri" href="${ordUrl(o)}" target="_blank" rel="noopener">${label}</a>`;
+  let h = '';
+  if (wait.length) h += grp('warn', `ชำระแล้ว แต่แชตยังไม่เปลี่ยนระยะ (ยังไม่นับ ${fmt(ppl(wait))} คน)`,
+    'กด "เปิดแชต" แล้วกด "ส่งข้อความ" ในหน้าคำสั่งซื้อ จากนั้นเปลี่ยนระยะของแชตเป็น "สร้างคอนเวอร์ชั่นแล้ว"',
+    wait.map(o => item(o.name, `${who(o.owner)} · ${esc(dd(o.at))} · ${fmt(o.amount)} คน${br(o.page_id)}`, ordBtn(o, 'เปิดแชต'))));
+  if (lostV.length) h += grp('bad', `ชำระแล้ว แต่หาแชตในศูนย์ข้อมูลไม่เจอ (ยังไม่นับ ${fmt(ppl(lostV))} คน)`,
+    'ชื่อในคำสั่งซื้อไม่ตรงกับชื่อแชต หรือยังไม่ได้อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าล่าสุด กด "เปิดคำสั่งซื้อ" แล้วกด "ส่งข้อความ" เพื่อดูแชตของลูกค้าคนนี้',
+    lostV.map(o => item(o.name, `${esc(dd(o.at))} · ${fmt(o.amount)} คน · #${esc(o.id)}${br(o.page_id)}`, ordBtn(o, 'เปิดคำสั่งซื้อ'))));
+  if (noOrd.length) h += grp('info', 'แชตเปลี่ยนระยะแล้ว แต่ยังไม่มีคำสั่งซื้อ',
+    'แอดมินอาจลืมสร้างคำสั่งซื้อ หรือยังไม่ได้วางคำสั่งซื้อของช่วงนี้ในเมนู "คำสั่งซื้อ" กด "เปิดกล่องข้อความ" แล้วค้นหาชื่อลูกค้า (กด "คัดลอกชื่อ" ไว้วางในช่องค้นหา)',
+    noOrd.map(l => item(l.name, `${who(l.owner)} · ทักมา ${esc(dd(l.at))}${br(l.page_id)}`,
+      `<button class="sm cp" data-cp="${esc(l.name)}">คัดลอกชื่อ</button><a class="btn sm" href="${inboxUrl(l.page_id)}" target="_blank" rel="noopener">เปิดกล่องข้อความ</a>`)));
+  $('#fxBox').innerHTML = h || `<div class="empty">${r.orders.length || r.noOrder.length ? 'ไม่มีรายการที่ต้องแก้ไข 🎉' : 'ยังไม่มีคำสั่งซื้อของเดือนนี้ วางรายการในเมนู "คำสั่งซื้อ" ก่อน'}</div>`;
+  $('#fxBox').querySelectorAll('button.cp').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.cp); b.textContent = 'คัดลอกแล้ว'; } catch { b.textContent = b.dataset.cp; } setTimeout(() => b.textContent = 'คัดลอกชื่อ', 1800); });
+}
+$('#fxMonth').onchange = $('#fxBranch').onchange = () => { $('#fxAdmin').value = ''; loadFix(); };
+$('#fxAdmin').onchange = renderFix;
 /* แปลงข้อความที่คัดลอกจากหน้าคำสั่งซื้อ: ชื่อ / #เลข / วันที่ / สถานะ / ฿จำนวน */
 const TH_MON = {'ม.ค.': 1, 'ก.พ.': 2, 'มี.ค.': 3, 'เม.ย.': 4, 'พ.ค.': 5, 'มิ.ย.': 6, 'ก.ค.': 7, 'ส.ค.': 8, 'ก.ย.': 9, 'ต.ค.': 10, 'พ.ย.': 11, 'ธ.ค.': 12};
 const EN_MON = {jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12};
@@ -1066,7 +1092,7 @@ $('#oGo').onclick = async () => {
   try {
     const r = await api('importOrders', {page_id: $('#oPage').value, rows: oRows});
     $('#oMsg').textContent = `บันทึกแล้ว: สาขา${pname(r.page_id)} ใหม่ ${fmt(r.added)} รายการ อัปเดต ${fmt(r.changed)} รายการ${r.other ? ` · ข้าม ${fmt(r.other)} รายการที่เคยบันทึกเป็นสาขาอื่น` : ''}`;
-    for (const k in BOOK) delete BOOK[k];
+    for (const k in BOOK) delete BOOK[k]; loadFix();
     $('#oText').value = ''; oRows = []; $('#oBranch').value = r.page_id; caseDay = ''; loadCases();
   } catch (err) { $('#oMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; $('#oGo').disabled = false; }
 };
@@ -1126,7 +1152,7 @@ function renderAll() {
   $('#logout').onclick = () => { store.del(PIN_KEY); store.del(CACHE_KEY); location.reload(); };
   const HELLO = {content: 'บันทึกคอนเทนต์ที่ลงเพจทุกครั้ง แล้วติ๊ก "เลือกยิงแอด" ถ้าอยากให้ทีมแอดยิง', ads: 'เริ่มจากคอนเทนต์ที่ "เลือกยิงแล้ว" ใส่ Ad ID หลังยิงเพื่อให้ระบบนับผล', admin: 'ดูภาพรวมทั้งฝ่ายได้ที่ "ภาพรวมรายเดือน"', exec: 'ดูยอดจอง ค่าแอด และต้นทุนต่อจองของแต่ละสาขา'};
   $('#hello').hidden = false; $('#hello').innerHTML = `<b>สวัสดี ${esc(D.me.name)}</b> <span>${esc(HELLO[D.me.team] || '')}</span>`;
-  renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); renderOrders(); route();
+  renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); renderOrders(); renderFixMenu(); route();
 }
 if (!window.CAD_API_URL) warn('ยังไม่ได้ตั้งค่า URL ของระบบหลังบ้านใน config.js (ดู README)');
 if (!store.get(PIN_KEY)) showGate();

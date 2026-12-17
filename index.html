@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797526716">
+<link rel="stylesheet" href="style.css?v=1797527179">
 </head>
 <body>
 <header><div class="wrap">
@@ -20,6 +20,7 @@
     <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
     <a href="#leads" data-v="leads">แอดมินรับจอง</a>
     <a href="#orders" data-v="orders">คำสั่งซื้อ</a>
+    <a href="#fix" data-v="fix">ต้องแก้ไข</a>
   </nav>
   <span id="who"></span>
 </div></header>
@@ -274,6 +275,19 @@
     <span class="mute" id="oMsg" role="status"></span>
   </div>
 </section>
+<section id="v-fix" hidden>
+  <h1>ต้องแก้ไข</h1>
+  <p class="sub">ลูกค้าที่ยังไม่นับเป็นยอดจอง เพราะแชตกับคำสั่งซื้อไม่ตรงกัน กดปุ่มเพื่อเปิดใน Business Suite (คอมหรือมือถือ) แก้เสร็จแล้วอัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าใหม่ในเมนู "แอดมินรับจอง"</p>
+  <div class="bar card tools">
+    <label style="flex:1 1 160px">เดือน<select id="fxMonth"></select></label>
+    <label style="flex:1 1 160px">สาขา<select id="fxBranch"><option value="">ทุกสาขา</option></select></label>
+    <label style="flex:1 1 160px">แอดมิน<select id="fxAdmin"><option value="">ทุกคน</option></select></label>
+  </div>
+  <div class="card panel">
+    <h2 id="fxTitle">ต้องแก้ไข</h2>
+    <div id="fxBox"><div class="empty">กำลังโหลด…</div></div>
+  </div>
+</section>
 </main>
 
 <!-- brief / ad dialog -->
@@ -310,7 +324,7 @@
   <span class="err" id="bMsg" role="status"></span>
 </form></dialog>
 
-<script src="config.js?v=1797526716"></script>
-<script src="app.js?v=1797526716"></script>
+<script src="config.js?v=1797527179"></script>
+<script src="app.js?v=1797527179"></script>
 </body>
 </html>
