@@ -574,16 +574,24 @@ $('#cList').addEventListener('click', async e => {
 });
 
 /* ---------------- ads team ---------------- */
+/* โพสต์ที่ตั้งเวลาไว้และยังไม่ถึงเวลา (ยังยิงแอดไม่ได้) ดูจากหมายเหตุ "ตั้งเวลาโพสต์ d/M HH:mm" หรือวันที่ลงโพสต์ที่ยังไม่ถึง */
+function notYetLive(c) {
+  const m = String(c.note || '').match(/ตั้งเวลาโพสต์ (\d{1,2})\/(\d{1,2}) (\d{1,2}):(\d{2})/), [y] = ymd(c.date || today());
+  if (m) return new Date(y, m[2] - 1, +m[1], +m[3], +m[4]) > new Date();
+  return (c.date || '') > today();
+}
 function renderAds() {
   fillSelect($('#aPage'), D.pages.map(p => [p.page_id, p.short]));
+  const live = D.contents.filter(c => !notYetLive(c)), waiting = D.contents.length - live.length;
   fillSelect($('#aSt'), D.statuses.map(s => [s, s]));
   const q = $('#aQ').value.trim().toLowerCase(), st = $('#aSt').value, pg = $('#aPage').value;
   const tot = {}; D.stats.forEach(s => { if (s.code) (tot[s.code] = tot[s.code] || []).push(s); });
   const order = {'เลือกยิงแล้ว': 0, 'รอยิงแอด': 1, 'กำลังยิง': 2, 'หยุดยิง': 3, 'ไม่ยิง': 4};
-  const list = D.contents.filter(c => (!st || c.status === st) && (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.ad_ids, c.product].join(' ').toLowerCase().includes(q)))
+  const list = live.filter(c => (!st || c.status === st) && (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.ad_ids, c.product].join(' ').toLowerCase().includes(q)))
     .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || (b.date || '').localeCompare(a.date || ''));
-  const cnt = {}; D.contents.forEach(c => { if (!pg || c.page_id === pg) cnt[c.status || 'รอยิงแอด'] = (cnt[c.status || 'รอยิงแอด'] || 0) + 1; });
-  $('#aSum').innerHTML = ['เลือกยิงแล้ว', 'กำลังยิง', 'รอยิงแอด'].map(s => `<button type="button" class="chip btn${st === s ? ' strong' : ''}" data-st="${esc(s)}">${esc(s)} <b>${fmt(cnt[s] || 0)}</b></button>`).join('');
+  const cnt = {}; live.forEach(c => { if (!pg || c.page_id === pg) cnt[c.status || 'รอยิงแอด'] = (cnt[c.status || 'รอยิงแอด'] || 0) + 1; });
+  $('#aSum').innerHTML = ['เลือกยิงแล้ว', 'กำลังยิง', 'รอยิงแอด'].map(s => `<button type="button" class="chip btn${st === s ? ' strong' : ''}" data-st="${esc(s)}">${esc(s)} <b>${fmt(cnt[s] || 0)}</b></button>`).join('')
+    + (waiting ? `<span class="chip mute" title="โพสต์ที่ตั้งเวลาไว้ จะขึ้นในรายการนี้เมื่อถึงเวลาโพสต์">รอถึงเวลาโพสต์ ${fmt(waiting)} (ซ่อนไว้)</span>` : '');
   $('#aTbl').innerHTML = list.length ? `<thead><tr><th>รหัส</th><th>คอนเทนต์</th><th>บรีฟ</th><th>Post ID สำหรับยิงแอด</th><th>Ad ID</th><th>สถานะ</th><th class="n">ผลรวม</th><th></th></tr></thead><tbody>${
     list.map(c => { const a = agg(tot[c.code] || []); const b = c.brief || {};
       const brief = c.pick ? `${esc(b.objective || '')}${b.budget ? ' · ฿' + fmt(b.budget) + '/วัน' : ''}${b.days ? ' · ' + fmt(b.days) + ' วัน' : ''}<br><small class="mute">${b.new_audience ? 'ให้ AI คิดกลุ่มใหม่' : esc(b.audience_name || 'ยังไม่เลือกกลุ่ม')}</small>` : '<span class="mute">–</span>';
