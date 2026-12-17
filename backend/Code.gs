@@ -495,12 +495,18 @@ function leadCases(o) {
   os.filter(function (x) { return str_(x.month) === m && (!pg || str_(x.page_id) === pg); }).forEach(function (x) {
     const cands = byName[str_(x.page_id) + '|' + norm(x.name)] || [], at = str_(x.created);
     // ลูกค้าที่ทักมาก่อนสร้างคำสั่งซื้อ และใกล้ที่สุด
+    // เลือกแชตที่สร้างคอนเวอร์ชั่นแล้วก่อน แล้วค่อยแชตล่าสุดที่ทักมาก่อนสร้างคำสั่งซื้อ
+    const isConv = function (l) { return String(l.conv) === '1' || String(l.conv).toUpperCase() === 'TRUE'; };
     let best = null;
-    cands.forEach(function (l) { const c = str_(l.created); if (c <= at + ':59' && (!best || c > str_(best.created))) best = l; });
-    if (!best && cands.length) best = cands[0];
+    cands.forEach(function (l) {
+      const c = str_(l.created); if (c > at + ':59') return;
+      if (!best || (isConv(l) && !isConv(best)) || (isConv(l) === isConv(best) && c > str_(best.created))) best = l;
+    });
+    if (!best && cands.length) best = cands.filter(isConv)[0] || cands[0];
     if (best) used[str_(best.key)] = 1;
     orders.push({ id: str_(x.order_id), page_id: str_(x.page_id), name: str_(x.name), at: at, status: str_(x.status), amount: num_(x.amount),
-      owner: best ? str_(best.owner) : '', src: best ? leadSrc_(best.source) : '', lead_at: best ? str_(best.created) : '', stage: best ? str_(best.stage) : '' });
+      owner: best ? str_(best.owner) : '', src: best ? leadSrc_(best.source) : '', lead_at: best ? str_(best.created) : '', stage: best ? str_(best.stage) : '',
+      conv: best ? isConv(best) : false });
   });
   const noOrder = leads.filter(function (l) {
     const conv = String(l.conv) === '1' || String(l.conv).toUpperCase() === 'TRUE';

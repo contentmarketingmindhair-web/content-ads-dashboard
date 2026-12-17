@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797523769">
+<link rel="stylesheet" href="style.css?v=1797526218">
 </head>
 <body>
 <header><div class="wrap">
@@ -237,7 +237,7 @@
   <div class="card panel">
     <h2>สรุปรายสาขา</h2>
     <div class="scroll"><table class="stack" id="lBrTbl"></table></div>
-    <p class="mute" style="font-size:13px;margin:8px 0 0">"จองแล้ว" นับจากลูกค้าที่แอดมินเปลี่ยนระยะเป็น "สร้างคอนเวอร์ชั่นแล้ว" ส่วนยอดจองในหน้าภาพรวมนับจากคำสั่งซื้อ 1 บาท ถ้าตัวเลขสองที่ต่างกันมาก แปลว่าแอดมินยังเปลี่ยนระยะไม่ครบ</p>
+    <p class="mute" style="font-size:13px;margin:8px 0 0">"จองแล้ว" นับเมื่อครบ 2 ข้อ: แชตลูกค้าอยู่ระยะ "สร้างคอนเวอร์ชั่นแล้ว" และมีคำสั่งซื้อที่ "ชำระเงินแล้ว" หรือ "จัดส่งแล้ว" นับคนตามยอดคำสั่งซื้อ (฿2 = 2 คน) สาขาที่ยังไม่ได้วางคำสั่งซื้อในเมนู "คำสั่งซื้อ" จะนับจากระยะแชตอย่างเดียวไปก่อน</p>
   </div>
   <div class="card" style="display:grid;gap:14px">
     <h3 style="margin:0">อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้า</h3>
@@ -262,7 +262,7 @@
   </div>
   <div class="card panel">
     <h2 id="oTitle">ยอดจองรายคน (จากคำสั่งซื้อ)</h2>
-    <p class="mute" style="font-size:13px;margin:0 0 10px">จับคู่ชื่อลูกค้าในคำสั่งซื้อกับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแล มาจากแอดหรือทักมาเอง และจองกี่คน (นับเฉพาะคำสั่งซื้อที่ "ชำระเงินแล้ว")</p>
+    <p class="mute" style="font-size:13px;margin:0 0 10px">จับคู่ชื่อลูกค้าในคำสั่งซื้อกับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแล มาจากแอดหรือทักมาเอง และจองกี่คน นับเป็นยอดจองเมื่อคำสั่งซื้อ "ชำระเงินแล้ว" หรือ "จัดส่งแล้ว" และแชตอยู่ระยะ "สร้างคอนเวอร์ชั่นแล้ว" (฿2 = 2 คน)</p>
     <div id="oBox"><div class="empty">กำลังโหลด…</div></div>
   </div>
   <div class="card" style="display:grid;gap:14px">
@@ -310,7 +310,7 @@
   <span class="err" id="bMsg" role="status"></span>
 </form></dialog>
 
-<script src="config.js?v=1797523769"></script>
-<script src="app.js?v=1797523769"></script>
+<script src="config.js?v=1797526218"></script>
+<script src="app.js?v=1797526218"></script>
 </body>
 </html>
