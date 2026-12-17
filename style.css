@@ -239,6 +239,14 @@ label.chk.all{font-weight:600}
 .rchips{display:flex;flex-wrap:wrap;gap:6px}
 .rchips span{padding:3px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:13px}
 .rchips code{color:var(--brn);font-size:12px}
+label.chk.igchk{border-top:1px dashed var(--line);padding-top:8px;margin-top:2px;font-weight:600}
+.ighint{font-size:12px;line-height:1.5}
+.rig{display:grid;gap:6px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
+.rig p{margin:0;font-size:13px}
+.rchips span.bad,.hchips span.igbad{color:light-dark(#b3261e,#ff8a80);border-color:color-mix(in srgb,light-dark(#b3261e,#ff8a80) 45%,var(--line))}
+.rchips span.wait,.hchips span.igwait{color:var(--brn)}
+.rchips a,.hchips a{color:inherit}
+.hchips span.ig{background:var(--soft)}
 
 /* หน้าโพสต์ใหม่: คอมใช้เต็มจอ (ฟอร์มซ้าย ผลลัพธ์+ประวัติขวา) มือถือเต็มจอแนวตั้ง */
 .cside[hidden]{display:none}

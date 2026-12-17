@@ -260,14 +260,29 @@ $('#cDlg').addEventListener('cancel', e => { if (busy) e.preventDefault(); });
 /* เลือกเพจ */
 function renderPagePick() {
   const box = $('#fPages'), on = new Set([...box.querySelectorAll('input:checked')].map(i => i.value));
-  box.innerHTML = D.pages.map(p => `<label class="chk"><input type="checkbox" value="${esc(p.page_id)}"${on.has(p.page_id) ? ' checked' : ''}> ${esc(p.short)}</label>`).join('');
+  box.innerHTML = D.pages.map(p => `<label class="chk"><input type="checkbox" value="${esc(p.page_id)}"${on.has(p.page_id) ? ' checked' : ''}> ${esc(p.short)}${p.ig ? ' <small title="มีอินสตาแกรม">📷</small>' : ''}</label>`).join('');
   syncAll();
 }
+/* อินสตาแกรม: บอกว่าเพจที่ติ๊กจะลงไอจีบัญชีไหน */
+const igOf = id => (D.pages.find(p => p.page_id === id) || {}).ig || '';
+function syncIg() {
+  const on = [...$('#fPages').querySelectorAll('input:checked')].map(i => i.value), with_ = on.filter(igOf);
+  const vid = fList.some(f => f.type.startsWith('video/'));
+  let h = '';
+  if (!$('#fIg').checked) h = 'สาขาที่มี 📷 ลงอินสตาแกรมพร้อมกันได้';
+  else if (!on.length) h = 'ติ๊กเพจก่อน ระบบจะลงไอจีของสาขาที่มี 📷';
+  else if (!with_.length) h = 'เพจที่เลือกยังไม่มีอินสตาแกรม';
+  else h = `จะลงไอจี ${with_.length} บัญชี: ${with_.map(id => pname(id)).join(', ')}` + (on.length > with_.length ? ` (สาขาอื่นไม่มีไอจี)` : '') +
+    (vid ? ' · วิดีโอจะลงเป็นรีล' : ' · รูปต้องเป็นแนวตั้ง 4:5 ถึงแนวนอน 1.91:1');
+  $('#fIgHint').textContent = h;
+}
+$('#fIg').onchange = syncIg;
 function syncAll() {
   const all = [...$('#fPages').querySelectorAll('input')], n = all.filter(i => i.checked).length;
   $('#fAll').checked = all.length > 0 && n === all.length; $('#fAll').indeterminate = n > 0 && n < all.length;
+  syncIg();
 }
-$('#fAll').onchange = () => { $('#fPages').querySelectorAll('input').forEach(i => i.checked = $('#fAll').checked); };
+$('#fAll').onchange = () => { $('#fPages').querySelectorAll('input').forEach(i => i.checked = $('#fAll').checked); syncAll(); };
 $('#fPages').addEventListener('change', syncAll);
 document.querySelectorAll('[name=fWhen]').forEach(r => r.onchange = () => {
   const later = $('[name=fWhen]:checked').value === 'later'; $('#fAt').hidden = !later;
@@ -312,6 +327,7 @@ function showFiles() {
     x.onclick = () => setFiles(fList.filter((_, j) => j !== i));
     fig.append(m, x, cap); $('#fPrev').append(fig);
   });
+  syncIg();
   const vids = fs.filter(f => f.type.startsWith('video/')).length;
   if (vids) { if ($('#fType').value !== 'รีล') $('#fType').value = 'วิดีโอ'; }
   else if (fs.length) $('#fType').value = fs.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
@@ -339,15 +355,30 @@ function showPublishResult(res) {
       `<small>ติ๊กเพจที่ไม่สำเร็จไว้ให้แล้ว แก้สิทธิ์เสร็จกด "อัปโหลดและโพสต์" ซ้ำได้เลย</small></div>`;
   }
   if (ok.length) h += `<div class="rok"><b>✓ สำเร็จ ${ok.length} เพจ</b><div class="rchips">${ok.map(r => `<span>${esc(pname(r.page_id))} <code>${esc(r.code)}</code></span>`).join('')}</div></div>`;
+  const igs = res.filter(r => r.ig);
+  if (igs.length) {
+    const errs = [...new Set(igs.filter(r => r.ig.status === 'ไม่สำเร็จ').map(r => r.ig.error || 'ไม่ทราบสาเหตุ'))];
+    h += `<div class="rig"><b>📷 อินสตาแกรม ${igs.length} บัญชี</b><div class="rchips">${igs.map(r => igChip(r.page_id, r.ig.status, r.ig.permalink, r.ig.error)).join('')}</div>` +
+      (errs.length ? `<p class="hwhy">${errs.map(esc).join('<br>')}</p>` : '') +
+      (igs.some(r => /รอ|ประมวลผล/.test(r.ig.status)) ? '<p class="mute">ที่ยังรอ ระบบจะโพสต์ให้เองภายใน 15 นาทีหลังถึงเวลา</p>' : '') + '</div>';
+  }
   $('#cRes').innerHTML = h; $('#cRes').hidden = false;
   $('#cRes').scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+/* ป้ายสถานะไอจี 1 บัญชี */
+function igChip(pid, st, link, err, tag = 'span') {
+  const cls = st === 'โพสต์แล้ว' ? 'ok' : st === 'ไม่สำเร็จ' ? 'bad' : 'wait';
+  const icon = cls === 'ok' ? '✓' : cls === 'bad' ? '✗' : '⏳';
+  const name = esc(pname(pid)) + (cls === 'wait' ? ' · ' + esc(st) : '');
+  const u = safeUrl(link);
+  return `<span class="${cls} ig${cls === 'bad' ? ' igbad' : cls === 'wait' ? ' igwait' : ''}" title="${esc(err || st)}">📷 ${icon} ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${name}</a>` : name}</span>`;
 }
 /* ล้างค่าฟอร์มโพสต์ทั้งหมด (ไฟล์ แคปชัน เพจ เวลา หัวข้อ) หลังโพสต์เสร็จ */
 function clearPublishForm() {
   setFiles([]);
   ['#fCaption', '#fTitle', '#fProduct', '#fNote', '#fAt'].forEach(k => { $(k).value = ''; });
   $('#fPages').querySelectorAll('input').forEach(i => { i.checked = false; }); syncAll();
-  $('[name=fWhen][value=now]').checked = true; $('#fAt').hidden = true;
+  $('[name=fWhen][value=now]').checked = true; $('#fAt').hidden = true; $('#fIg').checked = false; syncIg();
   $('#fType').value = 'รูปภาพ';
 }
 /* ประวัติการโพสต์จากเว็บ */
@@ -370,12 +401,20 @@ function renderHist(rows) {
       <div class="hmeta">${esc(dtLabel(r.at))} · ${esc(r.who)} · ${esc(r.type)}${r.sched_at ? ' · ตั้งเวลา ' + esc(dtLabel(r.sched_at)) : ''}</div>
       <div class="hchips">${det.map(d => d.ok
         ? `<span class="ok">✓ ${esc(pname(d.p))}${d.c ? ` <code>${esc(d.c)}</code>` : ''}</span>`
-        : `<span class="bad" title="${esc(errText(d.e || ''))}">✗ ${esc(pname(d.p))}</span>`).join('')}</div>
+        : `<span class="bad" title="${esc(errText(d.e || ''))}">✗ ${esc(pname(d.p))}</span>`).join('')}${(r.ig || []).map(g => igChip(g.p, g.st, g.link, g.e)).join('')}</div>
+      ${(r.ig || []).some(g => g.st === 'ไม่สำเร็จ') ? `<p class="hwhy">📷 ${[...new Set(r.ig.filter(g => g.st === 'ไม่สำเร็จ').map(g => g.e || 'ไม่ทราบสาเหตุ'))].map(esc).join('<br>')}</p><button type="button" class="ghost sm igre" data-ids="${esc(r.ig.filter(g => g.st === 'ไม่สำเร็จ').map(g => g.id).join(','))}">ลองโพสต์ไอจีอีกครั้ง</button>` : ''}
       ${r.fail ? `<p class="hwhy">${[...new Set(det.filter(d => !d.ok).map(d => errText(d.e || 'ไม่ทราบสาเหตุ')))].map(esc).join('<br>')}</p>` : ''}
     </article>`;
   }).join('');
 }
 $('#cHistRe').onclick = loadHist;
+$('#cHist').addEventListener('click', async e => {
+  const b = e.target.closest('.igre'); if (!b) return;
+  b.disabled = true; b.textContent = 'กำลังโพสต์ไอจี…';
+  try { for (const id of b.dataset.ids.split(',').filter(Boolean)) await api('retryIg', id); toast('ส่งโพสต์ไอจีใหม่แล้ว'); }
+  catch (err) { toast('ไม่สำเร็จ: ' + err.message); }
+  loadHist();
+});
 /* คิวโพสต์ตั้งเวลา: ดึงสดจาก Facebook ทุกเพจ รวมโพสต์ข้อความเดียวกันเวลาเดียวกันเป็นการ์ดเดียว */
 let qSeq = 0;
 const unixLabel = s => new Date(s * 1000).toLocaleString('th-TH', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok'}) + ' น.';
@@ -391,9 +430,9 @@ function renderQueue(r) {
   let h = '';
   if (!g.size) h = '<p class="mute">ไม่มีโพสต์ที่รอตามเวลา</p>';
   h += [...g.values()].map(q => `<article class="hitem q">
-    <div class="hhead"><b class="clamp2">${esc((q.message.split('\n').find(l => l.trim()) || '(ไม่มีข้อความ)'))}</b><span class="hbadge q">${q.list.length} เพจ</span></div>
+    <div class="hhead"><b class="clamp2">${esc((q.message.split('\n').find(l => l.trim()) || '(ไม่มีข้อความ)'))}</b><span class="hbadge q">${q.list.filter(x => !x.ig).length} เพจ${q.list.some(x => x.ig) ? ` + ไอจี ${q.list.filter(x => x.ig).length}` : ''}</span></div>
     <div class="hmeta">⏰ ${esc(unixLabel(q.at))}${q.by ? ' · ' + esc(q.by) : ''}</div>
-    <div class="hchips">${q.list.map(x => `<span class="ok">${esc(pname(x.page_id))}${x.code ? ` <code>${esc(x.code)}</code>` : ''}</span>`).join('')}</div>
+    <div class="hchips">${q.list.map(x => `<span class="ok${x.ig ? ' ig' : ''}">${x.ig ? '📷 ' : ''}${esc(pname(x.page_id))}${x.code ? ` <code>${esc(x.code)}</code>` : ''}</span>`).join('')}</div>
   </article>`).join('');
   if (r.errors.length) h += `<p class="hwhy">เช็กไม่ได้ ${r.errors.length} เพจ: ${r.errors.map(e => esc(pname(e.page_id))).join(', ')}</p>`;
   h += `<p class="mute qnote">เช็กแล้ว ${r.checked} เพจ · ${esc(dtLabel(r.at))}</p>`;
@@ -425,9 +464,10 @@ async function publishNew() {
     if (!id) id = (await api('finishUpload', upload_url, f.size)).id;
     up.push({id, mime: f.type});
   }
-  $('#cMsg').textContent = `กำลังโพสต์ลง ${pages.length} เพจ… (อาจใช้เวลา 1–3 นาที อย่าปิดหน้านี้)`;
+  const igN = $('#fIg').checked ? pages.filter(igOf).length : 0;
+  $('#cMsg').textContent = `กำลังโพสต์ลง ${pages.length} เพจ${igN ? ` และไอจี ${igN} บัญชี` : ''}… (อาจใช้เวลา 1–4 นาที อย่าปิดหน้านี้)`;
   const res = await api('publishContent', {pages, files: up, type: $('#fType').value, caption, title: $('#fTitle').value.trim(),
-    product: $('#fProduct').value.trim(), note: $('#fNote').value.trim(), at});
+    product: $('#fProduct').value.trim(), note: $('#fNote').value.trim(), at, ig: $('#fIg').checked});
   for (const r of res) if (r.ok && r.content) D.contents.push(r.content);
   const okN = res.filter(r => r.ok).length, bad = res.filter(r => !r.ok);
   showPublishResult(res);

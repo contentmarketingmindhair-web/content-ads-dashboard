@@ -44,6 +44,17 @@ const PAGE_ALIASES = {
   '1006558282540946': '1380173002294124'  // ติดเดอะมอลล์งามวงศ์วาน → งามวงศ์วาน
 };
 function mainPage_(pid) { pid = str_(pid); return PAGE_ALIASES[pid] || pid; }
+// บัญชีอินสตาแกรมของแต่ละสาขา (page_id หลัก → [IG user id, ชื่อบัญชี]) ใช้คู่กับ token IG_TOKEN ในคุณสมบัติของสคริปต์
+const IG_ACCOUNTS = {
+  '104344895392053':  ['17841457817456498', 'mindhair_themallthaphra'],
+  '910938085434015':  ['17841465612479620', 'mindhair_bangkapi'],
+  '115024293289390':  ['17841465692635306', 'mindhair_plinklao'],
+  '189717774213972':  ['17841465622469123', 'mindhair_onnut'],
+  '402106672982742':  ['17841469526226614', 'mindhair_ramindra'],
+  '659209647839201':  ['17841458221693389', 'mindhair_bigcwongsawang'],
+  '1380173002294124': ['17841469539275940', 'mindhair.ngamwongwan']
+};
+function igOf_(pid) { return IG_ACCOUNTS[mainPage_(pid)] || null; }
 /** แก้แถวผลแอดเดิมที่บันทึกเป็นเพจสำรอง ให้เป็นเพจหลัก (เรียกครั้งเดียวหลังเพิ่ม PAGE_ALIASES) */
 function fixPageAliases() {
   const s = sheet_('AdStats'), n = s.getLastRow() - 1, col = SH.AdStats.indexOf('page_id') + 1;
@@ -66,6 +77,9 @@ const SH = {
   PIN:       ['name', 'team', 'pin'],
   Log:       ['at', 'who', 'action', 'detail'],
   PubLog:    ['at', 'who', 'type', 'title', 'sched_at', 'pages', 'ok', 'fail', 'detail'],
+  // คิวโพสต์อินสตาแกรม (อินสตาแกรมไม่มีระบบตั้งเวลาให้ ระบบโพสต์เองตามเวลา ช้าได้ไม่เกิน 15 นาที)
+  IGQueue:   ['id', 'batch', 'at', 'page_id', 'ig_id', 'kind', 'media', 'caption', 'code', 'by', 'status',
+              'container', 'ig_media', 'permalink', 'error', 'tries', 'updated_at'],
   // ลูกค้าจากศูนย์ข้อมูลลูกค้า (Business Suite) ไม่เก็บชื่อ/เบอร์ key = รหัสที่เบราว์เซอร์สร้างจากชื่อ+เวลา
   Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at']
 };
@@ -158,7 +172,8 @@ function clearPinCache() { CacheService.getScriptCache().remove('pins_v1'); }
 // ---------------- ข้อมูลหลัก ----------------
 function pages_() {
   return rows_('Pages').filter(function (p) { return String(p.active).toUpperCase() !== 'FALSE'; }).map(function (p) {
-    return { page_id: str_(p.page_id), page_name: str_(p.page_name), short: str_(p.short) || str_(p.page_name), ad_account_id: str_(p.ad_account_id).replace(/^act_/, '') };
+    const ig = igOf_(p.page_id);
+    return { page_id: str_(p.page_id), page_name: str_(p.page_name), short: str_(p.short) || str_(p.page_name), ad_account_id: str_(p.ad_account_id).replace(/^act_/, ''), ig: ig ? ig[1] : '' };
   });
 }
 function contentOut_(r) {
@@ -746,6 +761,7 @@ function fillPendingThumbs_(all, dry) {
 }
 function fillPendingThumbs() { const r = fillPendingThumbs_(); Logger.log(JSON.stringify(r)); return r; }
 function hourlyPosts() {
+  try { processIgQueue_(); } catch (e) { Logger.log('IG queue: ' + e); }
   const h = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H'));
   // ทุก 15 นาทีเฉพาะ 07:00–22:59 (กลางคืนไม่มีคนโพสต์ และประหยัดโควตาเวลารันของ Google 90 นาที/วัน)
   if (h < 7 || h >= 23) return;
@@ -875,6 +891,8 @@ function publishContent(o) {
     return { blob: function () { return b || (b = f.getBlob()); }, url: function () { return cacheUrl || (cacheUrl = publicUrl_(f)); } };
   });
   const date = fmtDate_(at ? new Date(at * 1000) : new Date()), who = CURRENT_ ? CURRENT_.name : 'AI';
+  const batch = now_(), igPages = o.ig ? pages.filter(function (pid) { return igOf_(pid); }) : [];
+  if (igPages.length && !PropertiesService.getScriptProperties().getProperty('IG_TOKEN')) throw new Error('ยังไม่ได้ตั้งค่า IG_TOKEN สำหรับโพสต์อินสตาแกรม');
   const results = pages.map(function (pid) {
     try { return Object.assign({ page_id: pid, ok: true }, postOne_(pid, kind, media, message, at)); }
     catch (e) { return { page_id: pid, ok: false, error: String(e && e.message || e) }; }
@@ -903,16 +921,152 @@ function publishContent(o) {
         rows_('Contents').forEach(function (x) { if (mine[x.code] && x.thumb) mine[x.code].content.thumb = str_(x.thumb, 2000); });
       } catch (e) {}
     }
-    log_(who, 'โพสต์จากเว็บ', { type: kind, at: at, pages: pages.length, ok: out.length, files: files.length });
+    if (igPages.length) {
+      const q = igSheet_(), byPage = {}; results.forEach(function (r) { byPage[r.page_id] = r; });
+      const qrows = igPages.map(function (pid) {
+        const id = Utilities.getUuid().slice(0, 8), r = byPage[pid];
+        r.ig = { id: id, status: 'รอโพสต์', account: igOf_(pid)[1] };
+        return toRow_('IGQueue', { id: id, batch: batch, at: at || 0, page_id: pid, ig_id: igOf_(pid)[0], kind: kind,
+          media: JSON.stringify(files.map(function (f) { return f.getId(); })), caption: message.slice(0, 2200), code: r.code || '', by: who,
+          status: 'รอโพสต์', tries: 0, updated_at: now_() });
+      });
+      q.getRange(q.getLastRow() + 1, 1, qrows.length, SH.IGQueue.length).setValues(qrows);
+    }
+    log_(who, 'โพสต์จากเว็บ', { type: kind, at: at, pages: pages.length, ok: out.length, files: files.length, ig: igPages.length });
     try {
       pubLogSheet_().appendRow(toRow_('PubLog', {
-        at: now_(), who: who, type: kind, title: title, sched_at: at ? Utilities.formatDate(new Date(at * 1000), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm") : '',
+        at: batch, who: who, type: kind, title: title, sched_at: at ? Utilities.formatDate(new Date(at * 1000), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm") : '',
         pages: pages.length, ok: out.length, fail: pages.length - out.length,
         detail: JSON.stringify(results.map(function (r) { return r.ok ? { p: r.page_id, ok: 1, c: r.code } : { p: r.page_id, ok: 0, e: str_(r.error, 300) }; }))
       }));
     } catch (e) {}
   } finally { lock.releaseLock(); }
+  // โพสต์ทันที: โพสต์อินสตาแกรมต่อเลย (วิดีโอที่ประมวลผลไม่ทัน รอบ 15 นาทีจะโพสต์ให้)
+  if (igPages.length && !at) {
+    try {
+      const done = processIgQueue_(results.filter(function (r) { return r.ig; }).map(function (r) { return r.ig.id; }), 90000);
+      results.forEach(function (r) { if (r.ig && done[r.ig.id]) Object.assign(r.ig, done[r.ig.id]); });
+    } catch (e) {}
+  }
   return results;
+}
+
+// ---------------- อินสตาแกรม ----------------
+function igSheet_() {
+  let s = ss_().getSheetByName('IGQueue');
+  if (!s) {
+    s = ss_().insertSheet('IGQueue');
+    s.getRange('A:Q').setNumberFormat('@');
+    s.getRange(1, 1, 1, SH.IGQueue.length).setValues([SH.IGQueue]).setFontWeight('bold');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+function igToken_() {
+  const t = PropertiesService.getScriptProperties().getProperty('IG_TOKEN');
+  if (!t) throw new Error('ยังไม่ได้ตั้งค่า IG_TOKEN');
+  return t;
+}
+/** ลิงก์สาธารณะของไฟล์ให้อินสตาแกรมดึงไป (อินสตาแกรมรับรูปเฉพาะ JPG จึงแปลงรูปแบบอื่นเป็น JPG ก่อน) */
+function igMediaUrl_(fileId) {
+  let f = DriveApp.getFileById(fileId);
+  const mime = f.getMimeType();
+  // รูปที่ไม่ใช่ JPG หรือใหญ่เกิน 8 MB: ใช้ภาพย่อของ Drive (กว้าง 1440) แล้วแปลงเป็น JPG (แปลงจากไฟล์ใหญ่ตรงๆ Apps Script ทำไม่ได้)
+  if (/^image\//.test(mime) && (mime !== 'image/jpeg' || f.getSize() > 8 * 1024 * 1024)) {
+    const th = UrlFetchApp.fetch('https://drive.google.com/thumbnail?id=' + f.getId() + '&sz=w1440',
+      { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (th.getResponseCode() !== 200) throw new Error('แปลงรูปเป็น JPG ไม่สำเร็จ');
+    let bl = th.getBlob();
+    if (bl.getContentType() !== 'image/jpeg') bl = bl.getAs('image/jpeg');
+    f = uploadFolder_().createFile(bl.setName(f.getName().replace(/\.[^.]+$/, '') + '_ig.jpg'));
+  }
+  return { url: publicUrl_(f), video: /^video\//.test(mime) };
+}
+/** สร้างคอนเทนเนอร์ (ยังไม่โพสต์) คืน id */
+function igCreate_(job, token) {
+  const ids = JSON.parse(job.media || '[]'), m = ids.map(igMediaUrl_), ig = str_(job.ig_id), cap = str_(job.caption, 2200);
+  if (!m.length) throw new Error('ไม่พบไฟล์');
+  if (m.length === 1) {
+    const p = m[0].video ? { media_type: 'REELS', video_url: m[0].url, caption: cap, share_to_feed: 'true' } : { image_url: m[0].url, caption: cap };
+    return graphPost_(ig + '/media', p, token).id;
+  }
+  const kids = m.slice(0, 10).map(function (x) {
+    return graphPost_(ig + '/media', x.video ? { media_type: 'VIDEO', video_url: x.url, is_carousel_item: 'true' } : { image_url: x.url, is_carousel_item: 'true' }, token).id;
+  });
+  return graphPost_(ig + '/media', { media_type: 'CAROUSEL', children: kids.join(','), caption: cap }, token).id;
+}
+/** ลองโพสต์คอนเทนเนอร์ที่พร้อม คืน { status, permalink, error } */
+function igTryPublish_(job, token) {
+  const st = graph_(str_(job.container), { fields: 'status_code,status' }, token);
+  if (st.status_code === 'ERROR' || st.status_code === 'EXPIRED') throw new Error('อินสตาแกรมรับไฟล์ไม่ได้: ' + str_(st.status, 200));
+  if (st.status_code !== 'FINISHED') return { status: 'กำลังประมวลผล' };
+  const id = graphPost_(str_(job.ig_id) + '/media_publish', { creation_id: str_(job.container) }, token).id;
+  let link = '';
+  try { link = str_(graph_(id, { fields: 'permalink' }, token).permalink); } catch (e) {}
+  return { status: 'โพสต์แล้ว', ig_media: id, permalink: link };
+}
+/**
+ * ทำคิวอินสตาแกรม: งานที่ถึงเวลาจะสร้างคอนเทนเนอร์แล้วโพสต์ (วิดีโอต้องรออินสตาแกรมประมวลผล)
+ * onlyIds = ทำเฉพาะงานนี้ (โพสต์ทันที), waitMs = รอวิดีโอประมวลผลได้นานสุดเท่าไร
+ */
+function processIgQueue_(onlyIds, waitMs) {
+  const s = igSheet_(), h = SH.IGQueue, n = s.getLastRow() - 1, out = {};
+  if (n < 1) return out;
+  const token = igToken_(), nowS = Math.floor(Date.now() / 1000), stale = Date.now() - 10 * 60000;
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  let jobs;
+  try {
+    const vals = s.getRange(2, 1, n, h.length).getValues();
+    jobs = [];
+    vals.forEach(function (r, i) {
+      const j = { _row: i + 2 }; h.forEach(function (k, c) { j[k] = r[c]; });
+      if (onlyIds && onlyIds.indexOf(str_(j.id)) < 0) return;
+      const st = str_(j.status), busyOld = st === 'กำลังโพสต์' && new Date(str_(j.updated_at) + '+07:00').getTime() < stale;
+      if ((st === 'รอโพสต์' && num_(j.at) <= nowS) || st === 'กำลังประมวลผล' || busyOld) jobs.push(j);
+    });
+    // จองงานไว้ กันรอบอื่นโพสต์ซ้ำ
+    jobs.forEach(function (j) { s.getRange(j._row, h.indexOf('status') + 1).setValue('กำลังโพสต์'); s.getRange(j._row, h.indexOf('updated_at') + 1).setValue(now_()); });
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  const t0 = Date.now();
+  jobs.forEach(function (j) {
+    const res = {};
+    try {
+      if (!str_(j.container)) { j.container = igCreate_(j, token); res.container = j.container; }
+      let r = igTryPublish_(j, token);
+      while (r.status === 'กำลังประมวลผล' && waitMs && Date.now() - t0 < waitMs) { Utilities.sleep(5000); r = igTryPublish_(j, token); }
+      Object.assign(res, r);
+      if (r.status === 'กำลังประมวลผล') {
+        res.tries = num_(j.tries) + 1;
+        if (res.tries > 16) { res.status = 'ไม่สำเร็จ'; res.error = 'อินสตาแกรมประมวลผลวิดีโอนานเกิน 4 ชั่วโมง'; }
+      }
+    } catch (e) {
+      res.tries = num_(j.tries) + 1;
+      res.status = 'ไม่สำเร็จ'; res.error = str_(e && e.message || e, 300);
+    }
+    res.updated_at = now_();
+    Object.keys(res).forEach(function (k) { const c = h.indexOf(k); if (c >= 0) s.getRange(j._row, c + 1).setValue(res[k]); });
+    out[str_(j.id)] = { status: res.status, permalink: res.permalink || '', error: res.error || '' };
+  });
+  return out;
+}
+/** ลองโพสต์ไอจีที่ไม่สำเร็จใหม่ (ทีมคอนเทนต์กดจากประวัติ) */
+function retryIg(id) {
+  const s = igSheet_(), rows = rows_('IGQueue'), j = rows.filter(function (x) { return str_(x.id) === str_(id); })[0];
+  if (!j) throw new Error('ไม่พบงานนี้');
+  if (str_(j.status) !== 'ไม่สำเร็จ') throw new Error('งานนี้ไม่ได้ล้มเหลว');
+  const h = SH.IGQueue;
+  s.getRange(j._row, h.indexOf('status') + 1).setValue('รอโพสต์');
+  s.getRange(j._row, h.indexOf('container') + 1).setValue('');
+  s.getRange(j._row, h.indexOf('error') + 1).setValue('');
+  s.getRange(j._row, h.indexOf('at') + 1).setValue(0);
+  return processIgQueue_([str_(id)], 90000)[str_(id)] || { status: 'รอโพสต์' };
+}
+/** สถานะไอจีของแต่ละรอบโพสต์ (batch = เวลาในประวัติ) */
+function igByBatch_() {
+  const m = {};
+  try { rows_('IGQueue').forEach(function (j) { (m[str_(j.batch)] = m[str_(j.batch)] || []).push({ id: str_(j.id), p: str_(j.page_id), st: str_(j.status), link: str_(j.permalink), e: str_(j.error, 300) }); }); } catch (e) {}
+  return m;
 }
 /** คิวโพสต์ที่ตั้งเวลาไว้ ดึงสดจาก Facebook ทุกเพจ (รวมที่ตั้งจาก Business Suite ด้วย ถ้า Facebook ให้ดู) */
 function scheduledPosts() {
@@ -938,6 +1092,12 @@ function scheduledPosts() {
     });
   });
   pages.forEach(function (p) { if (!tok[p.page_id]) errors.push({ page_id: p.page_id, error: 'ระบบไม่มีสิทธิ์ดูเพจนี้' }); });
+  try {
+    rows_('IGQueue').forEach(function (j) {
+      if (str_(j.status) !== 'รอโพสต์' || !num_(j.at)) return;
+      out.push({ page_id: str_(j.page_id), id: str_(j.id), message: str_(j.caption, 400), at: num_(j.at), code: str_(j.code), by: str_(j.by), ig: true });
+    });
+  } catch (e) {}
   out.sort(function (a, b) { return a.at - b.at; });
   return { items: out, errors: errors, checked: list.length, at: now_() };
 }
@@ -955,11 +1115,12 @@ function pubLogSheet_() {
 function publishLog(n) {
   const s = pubLogSheet_(), last = s.getLastRow(), k = Math.min(Math.max(num_(n) || 30, 1), 200);
   if (last < 2) return [];
-  const from = Math.max(2, last - k + 1);
+  const from = Math.max(2, last - k + 1), igs = igByBatch_();
   return s.getRange(from, 1, last - from + 1, SH.PubLog.length).getDisplayValues().map(function (r) {
     const o = {}; SH.PubLog.forEach(function (h, i) { o[h] = r[i]; });
     o.pages = num_(o.pages); o.ok = num_(o.ok); o.fail = num_(o.fail);
     try { o.detail = JSON.parse(o.detail || '[]'); } catch (e) { o.detail = []; }
+    o.ig = igs[o.at] || [];
     return o;
   }).reverse();
 }
@@ -1186,6 +1347,7 @@ const API_ = {
   publishContent: { teams: ['content'], fn: publishContent },
   publishLog:     { teams: null, fn: publishLog },
   scheduledPosts: { teams: null, fn: scheduledPosts },
+  retryIg:        { teams: ['content'], fn: retryIg },
   updateAd:       { teams: ['content', 'ads'], fn: function (code, patch) {
                       // ทีมคอนเทนต์ติ๊กเลือก/ใส่บรีฟได้ แต่แก้ Ad ID/สถานะไม่ได้
                       if (CURRENT_.team === 'content') { patch = { pick: patch.pick, brief: patch.brief }; if (patch.pick === undefined) delete patch.pick; if (patch.brief === undefined) delete patch.brief; }
