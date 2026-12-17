@@ -867,12 +867,12 @@ function renderLeads() {
     + (un.conv ? `<p class="mute" style="font-size:13px;margin:8px 0 0">จองแล้วแต่ยังไม่ได้ระบุแอดมิน ${fmt(un.conv)} คน (ให้แอดมินกดรับลูกค้าในศูนย์ข้อมูลลูกค้า)</p>` : '')
     : '<div class="empty">ยังไม่มีข้อมูลของเดือนนี้</div>';
   // รายแอดมิน
-  const byA = {}; rows.forEach(r => { const k = (pg ? '' : r.page_id) + '|' + r.owner; (byA[k] = byA[k] || {page_id: r.page_id, owner: r.owner, rs: []}).rs.push(r); });
+  const byA = {}; rows.forEach(r => { const k = nick(r.owner) || r.owner; (byA[k] = byA[k] || {owner: r.owner, br: new Set(), rs: []}).rs.push(r); byA[k].br.add(r.page_id); });
   const adm = Object.values(byA).map(x => ({...x, ...sum(x.rs)})).sort((a, b) => b.conv - a.conv || b.leads - a.leads);
   const who = o => o === 'Unassigned' ? '<span class="mute">ยังไม่มีคนรับ</span>' : nick(o) !== o ? `${esc(nick(o))} <small class="mute">${esc(o)}</small>` : esc(o);
   $('#lAdmTitle').textContent = 'ยอดจองรายแอดมิน' + (pg ? ' · ' + pname(pg) : ' (ทุกสาขา)');
-  $('#lAdmTbl').innerHTML = adm.length ? `<thead><tr><th>แอดมิน</th>${pg ? '' : '<th>สาขา</th>'}<th class="n">ลูกค้าที่ดูแล</th><th class="n">จองแล้ว</th><th class="n">อัตราปิด</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th></tr></thead><tbody>${
-    adm.map(r => `<tr><td>${who(r.owner)}</td>${pg ? '' : `<td>${esc(pname(r.page_id))}</td>`}<td class="n">${fmt(r.leads)}</td><td class="n"${r.conv ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.conv)}</td><td class="n">${pct(r.conv, r.leads)}</td><td class="n">${fmt(r.ads)}</td><td class="n">${fmt(r.org)}</td></tr>`).join('')}</tbody>`
+  $('#lAdmTbl').innerHTML = adm.length ? `<thead><tr><th>แอดมิน</th>${pg ? '' : '<th>สาขาที่ดูแล</th>'}<th class="n">ลูกค้าที่ดูแล</th><th class="n">จองแล้ว</th><th class="n">อัตราปิด</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th></tr></thead><tbody>${
+    adm.map(r => `<tr><td>${who(r.owner)}</td>${pg ? '' : `<td>${esc([...r.br].map(pname).join(', '))}</td>`}<td class="n">${fmt(r.leads)}</td><td class="n"${r.conv ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.conv)}</td><td class="n">${pct(r.conv, r.leads)}</td><td class="n">${fmt(r.ads)}</td><td class="n">${fmt(r.org)}</td></tr>`).join('')}</tbody>`
     : '<tbody><tr><td class="empty">ยังไม่มีข้อมูลของเดือนนี้ อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าด้านล่าง</td></tr></tbody>';
   // รายสาขา เทียบกับยอดจองจากคำสั่งซื้อ
   const pages = pg ? D.pages.filter(p => p.page_id === pg) : D.pages;
