@@ -319,3 +319,7 @@ html{overscroll-behavior-y:contain}
 #ptr.show{opacity:1}
 #ptr.spin::before{content:"";display:inline-block;width:12px;height:12px;margin-inline-end:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:ptrspin .8s linear infinite}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
+table.days tbody tr{cursor:pointer}
+table.days tbody tr:hover{background:color-mix(in srgb,var(--acc) 6%,transparent)}
+table.days tbody tr.sel{background:color-mix(in srgb,var(--acc) 13%,transparent);box-shadow:inset 3px 0 0 var(--acc)}
+table.days thead th{position:sticky;top:0;background:var(--card,Canvas);z-index:1}
