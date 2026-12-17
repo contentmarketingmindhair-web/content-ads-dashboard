@@ -49,7 +49,8 @@ const SH = {
   Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
   Posts:     ['story_id', 'page_id', 'created', 'title', 'picture', 'url', 'status', 'updated_at', 'ihash'],
   PIN:       ['name', 'team', 'pin'],
-  Log:       ['at', 'who', 'action', 'detail']
+  Log:       ['at', 'who', 'action', 'detail'],
+  PubLog:    ['at', 'who', 'type', 'title', 'sched_at', 'pages', 'ok', 'fail', 'detail']
 };
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -786,8 +787,37 @@ function publishContent(o) {
     });
     if (out.length) s.getRange(s.getLastRow() + 1, 1, out.length, SH.Contents.length).setValues(out);
     log_(who, 'โพสต์จากเว็บ', { type: kind, at: at, pages: pages.length, ok: out.length, files: files.length });
+    try {
+      pubLogSheet_().appendRow(toRow_('PubLog', {
+        at: now_(), who: who, type: kind, title: title, sched_at: at ? Utilities.formatDate(new Date(at * 1000), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm") : '',
+        pages: pages.length, ok: out.length, fail: pages.length - out.length,
+        detail: JSON.stringify(results.map(function (r) { return r.ok ? { p: r.page_id, ok: 1, c: r.code } : { p: r.page_id, ok: 0, e: str_(r.error, 300) }; }))
+      }));
+    } catch (e) {}
   } finally { lock.releaseLock(); }
   return results;
+}
+/** ประวัติการโพสต์จากเว็บ (แท็บ PubLog) */
+function pubLogSheet_() {
+  let s = ss_().getSheetByName('PubLog');
+  if (!s) {
+    s = ss_().insertSheet('PubLog');
+    s.getRange('A:I').setNumberFormat('@');
+    s.getRange(1, 1, 1, SH.PubLog.length).setValues([SH.PubLog]).setFontWeight('bold');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+function publishLog(n) {
+  const s = pubLogSheet_(), last = s.getLastRow(), k = Math.min(Math.max(num_(n) || 30, 1), 200);
+  if (last < 2) return [];
+  const from = Math.max(2, last - k + 1);
+  return s.getRange(from, 1, last - from + 1, SH.PubLog.length).getDisplayValues().map(function (r) {
+    const o = {}; SH.PubLog.forEach(function (h, i) { o[h] = r[i]; });
+    o.pages = num_(o.pages); o.ok = num_(o.ok); o.fail = num_(o.fail);
+    try { o.detail = JSON.parse(o.detail || '[]'); } catch (e) { o.detail = []; }
+    return o;
+  }).reverse();
 }
 /** ทุกคืน: ปิดลิงก์สาธารณะของไฟล์วิดีโอที่อัปโหลดเกิน 2 วัน (Facebook ดึงไฟล์ไปแล้ว) */
 function closeOldUploads_() {
@@ -1010,6 +1040,7 @@ const API_ = {
   startUpload:    { teams: ['content'], fn: startUpload },
   finishUpload:   { teams: ['content'], fn: finishUpload },
   publishContent: { teams: ['content'], fn: publishContent },
+  publishLog:     { teams: null, fn: publishLog },
   updateAd:       { teams: ['content', 'ads'], fn: function (code, patch) {
                       // ทีมคอนเทนต์ติ๊กเลือก/ใส่บรีฟได้ แต่แก้ Ad ID/สถานะไม่ได้
                       if (CURRENT_.team === 'content') { patch = { pick: patch.pick, brief: patch.brief }; if (patch.pick === undefined) delete patch.pick; if (patch.brief === undefined) delete patch.brief; }

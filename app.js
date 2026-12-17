@@ -231,6 +231,9 @@ let fMode = store.get('cad_fmode') || 'new';
 function setMode(m) {
   fMode = m; store.set('cad_fmode', m);
   $('#cForm').classList.toggle('newmode', m === 'new' && !editCode);
+  const wide = m === 'new' && !editCode;
+  $('#cDlg').classList.toggle('wide', wide); $('#cSide').hidden = !wide;
+  if (wide && $('#cDlg').open) loadHist();
   document.querySelectorAll('[data-fm]').forEach(b => { const on = b.dataset.fm === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#cSave').textContent = editCode ? 'บันทึกการแก้ไข' : (m === 'new' ? 'อัปโหลดและโพสต์' : 'บันทึกคอนเทนต์');
 }
@@ -244,7 +247,7 @@ function resetForm() {
   setFiles([]); $('#fAt').hidden = true; $('#cRes').hidden = true; $('#cRes').innerHTML = '';
   syncAll(); setMode(fMode);
 }
-$('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); (fMode === 'new' ? $('#fFiles') : $('#fTitle')).focus(); };
+$('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); if (fMode === 'new') loadHist(); (fMode === 'new' ? $('#fFiles') : $('#fTitle')).focus(); };
 $('#cCancel').onclick = () => { if (!busy) $('#cDlg').close(); };
 $('#cDlg').addEventListener('cancel', e => { if (busy) e.preventDefault(); });
 
@@ -327,18 +330,46 @@ function showPublishResult(res) {
   if (bad.length) {
     h += `<div class="rbad"><b>✗ ไม่สำเร็จ ${bad.length} เพจ</b>` + Object.entries(why).map(([e, ids]) =>
       `<p><span class="rnames">${ids.map(id => esc(pname(id))).join(', ')}</span><span class="rwhy">${esc(e)}</span></p>`).join('') +
-      `<button type="button" id="cRetry">เลือกเฉพาะเพจที่ไม่สำเร็จ เพื่อลองใหม่</button></div>`;
+      `<small>ติ๊กเพจที่ไม่สำเร็จไว้ให้แล้ว แก้สิทธิ์เสร็จกด "อัปโหลดและโพสต์" ซ้ำได้เลย</small></div>`;
   }
   if (ok.length) h += `<div class="rok"><b>✓ สำเร็จ ${ok.length} เพจ</b><div class="rchips">${ok.map(r => `<span>${esc(pname(r.page_id))} <code>${esc(r.code)}</code></span>`).join('')}</div></div>`;
   $('#cRes').innerHTML = h; $('#cRes').hidden = false;
-  const rb = $('#cRetry');
-  if (rb) rb.onclick = () => {
-    const ids = new Set(bad.map(r => r.page_id));
-    $('#fPages').querySelectorAll('input[type=checkbox]').forEach(i => { i.checked = ids.has(i.value); });
-    syncAll(); $('#fPages').scrollIntoView({behavior: 'smooth', block: 'center'});
-  };
   $('#cRes').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
+/* ล้างค่าฟอร์มโพสต์ทั้งหมด (ไฟล์ แคปชัน เพจ เวลา หัวข้อ) หลังโพสต์เสร็จ */
+function clearPublishForm() {
+  setFiles([]);
+  ['#fCaption', '#fTitle', '#fProduct', '#fNote', '#fAt'].forEach(k => { $(k).value = ''; });
+  $('#fPages').querySelectorAll('input').forEach(i => { i.checked = false; }); syncAll();
+  $('[name=fWhen][value=now]').checked = true; $('#fAt').hidden = true;
+  $('#fType').value = 'รูปภาพ';
+}
+/* ประวัติการโพสต์จากเว็บ */
+let histSeq = 0;
+const dtLabel = t => { if (!t) return ''; const d = new Date(String(t).replace(' ', 'T')); return isNaN(d) ? t : d.toLocaleString('th-TH', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) + ' น.'; };
+async function loadHist() {
+  const my = ++histSeq, box = $('#cHist');
+  if (!box.children.length || box.querySelector('.err')) box.innerHTML = '<p class="mute">กำลังโหลด…</p>';
+  try { const rows = await api('publishLog', 30); if (my === histSeq) renderHist(rows); }
+  catch (e) { if (my === histSeq) box.innerHTML = `<p class="err">โหลดประวัติไม่ได้: ${esc(e.message)}</p>`; }
+}
+function renderHist(rows) {
+  const box = $('#cHist');
+  if (!rows.length) { box.innerHTML = '<p class="mute">ยังไม่มีประวัติ (เริ่มเก็บตั้งแต่ 17 ธ.ค. 2569)</p>'; return; }
+  box.innerHTML = rows.map(r => {
+    const st = !r.fail ? 'ok' : !r.ok ? 'bad' : 'part';
+    const det = (r.detail || []).slice().sort((a, b) => a.ok - b.ok);
+    return `<article class="hitem ${st}">
+      <div class="hhead"><b class="clamp2">${esc(r.title || '(ไม่มีหัวข้อ)')}</b><span class="hbadge ${st}">${r.fail ? (r.ok ? `สำเร็จ ${r.ok}/${r.pages}` : `ไม่สำเร็จ ${r.fail}/${r.pages}`) : `สำเร็จ ${r.ok}/${r.pages}`}</span></div>
+      <div class="hmeta">${esc(dtLabel(r.at))} · ${esc(r.who)} · ${esc(r.type)}${r.sched_at ? ' · ตั้งเวลา ' + esc(dtLabel(r.sched_at)) : ''}</div>
+      <div class="hchips">${det.map(d => d.ok
+        ? `<span class="ok">✓ ${esc(pname(d.p))}${d.c ? ` <code>${esc(d.c)}</code>` : ''}</span>`
+        : `<span class="bad" title="${esc(errText(d.e || ''))}">✗ ${esc(pname(d.p))}</span>`).join('')}</div>
+      ${r.fail ? `<p class="hwhy">${[...new Set(det.filter(d => !d.ok).map(d => errText(d.e || 'ไม่ทราบสาเหตุ')))].map(esc).join('<br>')}</p>` : ''}
+    </article>`;
+  }).join('');
+}
+$('#cHistRe').onclick = loadHist;
 let busy = false;
 async function publishNew() {
   const files = [...$('#fFiles').files], pages = [...$('#fPages').querySelectorAll('input:checked')].map(i => i.value);
@@ -373,7 +404,10 @@ async function publishNew() {
   const verb = at ? 'ตั้งเวลาโพสต์' : 'โพสต์';
   const msg = bad.length ? `${verb}สำเร็จ ${okN} เพจ ไม่สำเร็จ ${bad.length} เพจ` : `${verb}ลง ${okN} เพจแล้ว`;
   $('#cMsg').textContent = msg; toast(msg); renderAll();
-  if (!bad.length) setFiles([]);
+  // สำเร็จทุกเพจ: ล้างฟอร์มทั้งหมด / มีเพจไม่สำเร็จ: เก็บไฟล์กับแคปชันไว้ และติ๊กเฉพาะเพจที่ไม่สำเร็จ ให้กดโพสต์ซ้ำได้ทันที
+  if (!bad.length) clearPublishForm();
+  else { const ids = new Set(bad.map(r => r.page_id)); $('#fPages').querySelectorAll('input').forEach(i => { i.checked = ids.has(i.value); }); syncAll(); }
+  loadHist();
 }
 $('#cForm').addEventListener('submit', async e => {
   e.preventDefault(); if (busy) return;
