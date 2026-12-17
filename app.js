@@ -112,7 +112,7 @@ function simGroups(items) {
 }
 
 /* ---------------- routing / roles ---------------- */
-const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh'];
+const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh', 'leads'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
 function route() {
   if (!D) return;
@@ -183,6 +183,7 @@ function renderDash() {
   $('#dSub').textContent = a.spend ? `ค่าแอด ${baht(a.spend)} ได้ทัก ${fmt(a.msgs)} ครั้ง ต้นทุนต่อจอง ${baht(a.cpb)} · มีคอนเทนต์ที่ขายได้ ${fmt(sold.size)} ตัว` : 'ยังไม่มีผลแอดของเดือนนี้';
   const k = [
     ['ยอดจองรวม (คน)', fmt(a.bookings), chg(a.bookings, pa.bookings), 1],
+    ['จองออร์แกนิก (ทักมาเอง)', fmt(organicConv(m, pg)), (D.leads || []).length ? '<small>จากไฟล์ศูนย์ข้อมูลลูกค้า</small>' : '<small>ยังไม่มีข้อมูล ดูเมนู "แอดมินรับจอง"</small>'],
     ['จองจากคอนเทนต์ที่บันทึก', fmt(tracked.bookings), a.bookings ? `<small>${Math.round(tracked.bookings / a.bookings * 100)}% ของทั้งหมด</small>` : ''],
     ['คอนเทนต์ที่ลง', fmt(cp.length), chg(cp.length, cpPrev)],
     ['คอนเทนต์ที่ขายได้', fmt(sold.size), chg(sold.size, soldPrev.size)],
@@ -196,9 +197,9 @@ function renderDash() {
   const pages = pg ? D.pages.filter(p => p.page_id === pg) : D.pages;
   const br = pages.map(p => ({p, n: contentsIn(m, p.page_id).length, x: agg(statsIn(m, p.page_id)), t: agg(statsIn(m, p.page_id).filter(s => s.code))})).sort((a, b) => b.x.bookings - a.x.bookings);
   const mxb = Math.max(1, ...br.map(r => r.x.bookings));
-  $('#branchTbl').innerHTML = `<thead><tr><th>สาขา</th><th class="n">คอนเทนต์ที่ลง</th><th class="n">ค่าแอด</th><th class="n">ทัก</th><th>ยอดจอง (คน)</th><th class="n">จองจากคอนเทนต์</th><th class="n">ต้นทุน/ทัก</th><th class="n">ต้นทุน/จอง</th></tr></thead><tbody>${
-    br.map(r => `<tr><td>${esc(r.p.short)}</td><td class="n">${fmt(r.n)}</td><td class="n">${baht(r.x.spend)}</td><td class="n">${fmt(r.x.msgs)}</td><td><div class="bl"><div class="b s" style="width:${r.x.bookings / mxb * 60}%"></div><span class="num">${fmt(r.x.bookings)}</span></div></td><td class="n">${fmt(r.t.bookings)}</td><td class="n">${baht(r.x.cpm)}</td><td class="n">${baht(r.x.cpb)}</td></tr>`).join('')
-  }</tbody>${pg ? '' : `<tfoot><tr><td>รวม</td><td class="n">${fmt(cp.length)}</td><td class="n">${baht(a.spend)}</td><td class="n">${fmt(a.msgs)}</td><td>${fmt(a.bookings)}</td><td class="n">${fmt(tracked.bookings)}</td><td class="n">${baht(a.cpm)}</td><td class="n">${baht(a.cpb)}</td></tr></tfoot>`}`;
+  $('#branchTbl').innerHTML = `<thead><tr><th>สาขา</th><th class="n">คอนเทนต์ที่ลง</th><th class="n">ค่าแอด</th><th class="n">ทัก</th><th>ยอดจอง (คน)</th><th class="n">จองออร์แกนิก</th><th class="n">จองจากคอนเทนต์</th><th class="n">ต้นทุน/ทัก</th><th class="n">ต้นทุน/จอง</th></tr></thead><tbody>${
+    br.map(r => `<tr><td>${esc(r.p.short)}</td><td class="n">${fmt(r.n)}</td><td class="n">${baht(r.x.spend)}</td><td class="n">${fmt(r.x.msgs)}</td><td><div class="bl"><div class="b s" style="width:${r.x.bookings / mxb * 60}%"></div><span class="num">${fmt(r.x.bookings)}</span></div></td><td class="n">${fmt(organicConv(m, r.p.page_id))}</td><td class="n">${fmt(r.t.bookings)}</td><td class="n">${baht(r.x.cpm)}</td><td class="n">${baht(r.x.cpb)}</td></tr>`).join('')
+  }</tbody>${pg ? '' : `<tfoot><tr><td>รวม</td><td class="n">${fmt(cp.length)}</td><td class="n">${baht(a.spend)}</td><td class="n">${fmt(a.msgs)}</td><td>${fmt(a.bookings)}</td><td class="n">${fmt(organicConv(m, ''))}</td><td class="n">${fmt(tracked.bookings)}</td><td class="n">${baht(a.cpm)}</td><td class="n">${baht(a.cpb)}</td></tr></tfoot>`}`;
 
   // แนวโน้ม
   const t = []; for (let i = 5; i >= 0; i--) { const mm = prevMonth(m, i); t.push([mm, agg(statsIn(mm, pg)), contentsIn(mm, pg).length]); }
@@ -839,13 +840,93 @@ $('#rTbl').onclick = e => {
 };
 
 /* ---------------- start ---------------- */
+/* ---------------- แอดมินรับจอง (ไฟล์ศูนย์ข้อมูลลูกค้า) ----------------
+   แปลงไฟล์ในเบราว์เซอร์ ส่งไปหลังบ้านเฉพาะวันที่ แหล่งที่มา ระยะ แอดมิน และ Ad ID (ไม่ส่งชื่อ/เบอร์/อีเมล) */
+const leadsIn = (m, pg) => (D.leads || []).filter(x => x.month === m && (!pg || x.page_id === pg));
+const organicConv = (m, pg) => leadsIn(m, pg).filter(x => x.src === 'organic').reduce((t, x) => t + num(x.conv), 0);
+function renderLeads() {
+  const ms = [...new Set([...monthsAll(), ...(D.leads || []).map(x => x.month)])].sort().reverse();
+  fillSelect($('#lMonth'), ms.map(m => [m, mLong(m)]), $('#lMonth').value || ms[0]);
+  fillSelect($('#lPage'), D.pages.map(p => [p.page_id, p.short]));
+  fillSelect($('#lUpPage'), D.pages.map(p => [p.page_id, p.short]));
+  const m = $('#lMonth').value, pg = $('#lPage').value, rows = leadsIn(m, pg);
+  const sum = rs => { const a = {leads: 0, conv: 0, ads: 0, org: 0}; for (const r of rs) { a.leads += num(r.leads); a.conv += num(r.conv); a[r.src === 'ads' ? 'ads' : 'org'] += num(r.conv); } return a; };
+  const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
+  const t = sum(rows), un = sum(rows.filter(r => r.owner === 'Unassigned'));
+  $('#lKpis').innerHTML = [['ลูกค้าที่ทักมา', fmt(t.leads), 1], ['จองแล้ว', fmt(t.conv), 1], ['อัตราปิดการจอง', pct(t.conv, t.leads)], ['จองจากแอด', fmt(t.ads)], ['จองออร์แกนิก (ทักมาเอง)', fmt(t.org)], ['ยังไม่มีแอดมินรับ', fmt(un.leads - un.conv)]]
+    .map(([l, v, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div></div>`).join('');
+  // รายแอดมิน
+  const byA = {}; rows.forEach(r => { const k = (pg ? '' : r.page_id) + '|' + r.owner; (byA[k] = byA[k] || {page_id: r.page_id, owner: r.owner, rs: []}).rs.push(r); });
+  const adm = Object.values(byA).map(x => ({...x, ...sum(x.rs)})).sort((a, b) => b.conv - a.conv || b.leads - a.leads);
+  const who = o => o === 'Unassigned' ? '<span class="mute">ยังไม่มีคนรับ</span>' : esc(o);
+  $('#lAdmTitle').textContent = 'ยอดจองรายแอดมิน' + (pg ? ' · ' + pname(pg) : ' (ทุกสาขา)');
+  $('#lAdmTbl').innerHTML = adm.length ? `<thead><tr><th>แอดมิน</th>${pg ? '' : '<th>สาขา</th>'}<th class="n">ลูกค้าที่ดูแล</th><th class="n">จองแล้ว</th><th class="n">อัตราปิด</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th></tr></thead><tbody>${
+    adm.map(r => `<tr><td>${who(r.owner)}</td>${pg ? '' : `<td>${esc(pname(r.page_id))}</td>`}<td class="n">${fmt(r.leads)}</td><td class="n"${r.conv ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.conv)}</td><td class="n">${pct(r.conv, r.leads)}</td><td class="n">${fmt(r.ads)}</td><td class="n">${fmt(r.org)}</td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="empty">ยังไม่มีข้อมูลของเดือนนี้ อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าด้านล่าง</td></tr></tbody>';
+  // รายสาขา เทียบกับยอดจองจากคำสั่งซื้อ
+  const pages = pg ? D.pages.filter(p => p.page_id === pg) : D.pages;
+  const br = pages.map(p => { const rs = leadsIn(m, p.page_id); return {p, ...sum(rs), un: sum(rs.filter(r => r.owner === 'Unassigned')), ord: agg(statsIn(m, p.page_id)).bookings, inf: (D.leadsInfo || {})[p.page_id]}; })
+    .sort((a, b) => b.conv - a.conv || b.ord - a.ord);
+  $('#lBrTbl').innerHTML = `<thead><tr><th>สาขา</th><th class="n">ลูกค้าที่ทักมา</th><th class="n">จองแล้ว</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th><th class="n">ยังไม่มีคนรับ</th><th class="n">ยอดจองจากคำสั่งซื้อ</th><th>ข้อมูลถึงวันที่</th></tr></thead><tbody>${
+    br.map(r => `<tr><td>${esc(r.p.short)}</td><td class="n">${r.inf ? fmt(r.leads) : '-'}</td><td class="n">${r.inf ? fmt(r.conv) : '-'}</td><td class="n">${r.inf ? fmt(r.ads) : '-'}</td><td class="n">${r.inf ? fmt(r.org) : '-'}</td><td class="n">${r.inf ? fmt(r.un.leads - r.un.conv) : '-'}</td><td class="n">${fmt(r.ord)}</td><td>${r.inf ? esc(r.inf.last.slice(0, 10)) : '<span class="mute">ยังไม่เคยอัปโหลด</span>'}</td></tr>`).join('')}</tbody>`;
+}
+$('#lMonth').onchange = $('#lPage').onchange = () => renderLeads();
+let lRows = null;
+function leadDate(v) {
+  v = String(v || '').trim();
+  let m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})\s*([ap]m)?/i);
+  if (m) { let h = +m[4]; if (m[6]) { h %= 12; if (/p/i.test(m[6])) h += 12; } return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')} ${String(h).padStart(2, '0')}:${m[5]}`; }
+  m = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
+  return '';
+}
+async function sha(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].slice(0, 12).map(x => x.toString(16).padStart(2, '0')).join(''); }
+async function readLeads(file) {
+  const all = parseCSV(await file.text()); const hdr = all[0].map(x => x.trim().toLowerCase());
+  const col = (...ks) => hdr.findIndex(h => ks.some(k => h === k || h.startsWith(k)));
+  const c = {created: col('สร้างเมื่อ', 'created'), name: col('ชื่อ', 'name', 'full name'), phone: col('โทรศัพท์', 'phone'), source: col('แหล่งที่มา', 'source'), channel: col('ช่องทาง', 'channel'),
+    stage: col('ระยะ', 'stage'), owner: col('เจ้าของ', 'owner'), labels: col('ป้ายกำกับ', 'labels', 'tags')};
+  if (c.created < 0 || c.stage < 0) throw new Error('ไม่ใช่ไฟล์ศูนย์ข้อมูลลูกค้า (ไม่พบคอลัมน์ "สร้างเมื่อ" และ "ระยะ")');
+  const g = (r, k) => c[k] >= 0 ? String(r[c[k]] || '').trim() : '';
+  const out = [];
+  for (const r of all.slice(1)) {
+    const created = leadDate(g(r, 'created')); if (!created) continue;
+    const labels = g(r, 'labels'), stage = g(r, 'stage');
+    out.push({k: await sha([g(r, 'name'), g(r, 'phone'), g(r, 'created')].join('|')), created, source: g(r, 'source'), channel: g(r, 'channel'), stage,
+      conv: /คอนเวอร์ชั่น|คอนเวอร์ชัน|convert/i.test(stage), owner: g(r, 'owner') || 'Unassigned', ad_id: (labels.match(/ad_id\.(\d+)/) || [])[1] || ''});
+  }
+  return out;
+}
+async function pickLeads(f) {
+  if (!f) return; $('#lMsg').textContent = 'กำลังอ่านไฟล์…'; $('#lGo').disabled = true; lRows = null;
+  try {
+    lRows = await readLeads(f);
+    const ds = lRows.map(r => r.created).sort(), conv = lRows.filter(r => r.conv).length;
+    $('#lDropT').textContent = f.name; $('#lDrop').classList.add('has');
+    $('#lMsg').textContent = `พบลูกค้า ${fmt(lRows.length)} คน (${dLabel(ds[0].slice(0, 10))} ถึง ${dLabel(ds.at(-1).slice(0, 10))}) จองแล้ว ${fmt(conv)} คน กด "นำเข้า" เพื่อบันทึก`;
+    $('#lGo').disabled = !lRows.length;
+  } catch (err) { $('#lMsg').textContent = 'อ่านไฟล์ไม่ได้: ' + err.message; }
+}
+$('#lFile').onchange = e => pickLeads(e.target.files[0]);
+$('#lDrop').addEventListener('dragover', e => { e.preventDefault(); $('#lDrop').classList.add('over'); });
+$('#lDrop').addEventListener('dragleave', () => $('#lDrop').classList.remove('over'));
+$('#lDrop').addEventListener('drop', e => { e.preventDefault(); $('#lDrop').classList.remove('over'); pickLeads(e.dataTransfer.files[0]); });
+$('#lGo').onclick = async () => {
+  if (!lRows) return; $('#lGo').disabled = true; $('#lMsg').textContent = 'กำลังนำเข้า…';
+  try {
+    const r = await api('importLeads', {page_id: $('#lUpPage').value, rows: lRows});
+    $('#lMsg').textContent = `นำเข้าแล้ว: สาขา${pname(r.page_id)} (${r.how}) ใหม่ ${fmt(r.added)} คน อัปเดต ${fmt(r.changed)} คน`;
+    lRows = null; $('#lFile').value = ''; $('#lDrop').classList.remove('has'); $('#lDropT').textContent = 'ลากไฟล์ .csv มาวางตรงนี้';
+    $('#lPage').value = r.page_id; await load();
+  } catch (err) { $('#lMsg').textContent = 'นำเข้าไม่สำเร็จ: ' + err.message; $('#lGo').disabled = false; }
+};
+
 function renderAll() {
   if (!D) return;
   $('#who').innerHTML = `${esc(D.me.name)} · ${esc(TEAM_TH[D.me.team] || D.me.team)} <button class="sm" id="logout">ออก</button>`;
   $('#logout').onclick = () => { store.del(PIN_KEY); store.del(CACHE_KEY); location.reload(); };
   const HELLO = {content: 'บันทึกคอนเทนต์ที่ลงเพจทุกครั้ง แล้วติ๊ก "เลือกยิงแอด" ถ้าอยากให้ทีมแอดยิง', ads: 'เริ่มจากคอนเทนต์ที่ "เลือกยิงแล้ว" ใส่ Ad ID หลังยิงเพื่อให้ระบบนับผล', admin: 'ดูภาพรวมทั้งฝ่ายได้ที่ "ภาพรวมรายเดือน"', exec: 'ดูยอดจอง ค่าแอด และต้นทุนต่อจองของแต่ละสาขา'};
   $('#hello').hidden = false; $('#hello').innerHTML = `<b>สวัสดี ${esc(D.me.name)}</b> <span>${esc(HELLO[D.me.team] || '')}</span>`;
-  renderDash(); renderContent(); renderAds(); renderImport(); route();
+  renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); route();
 }
 if (!window.CAD_API_URL) warn('ยังไม่ได้ตั้งค่า URL ของระบบหลังบ้านใน config.js (ดู README)');
 if (!store.get(PIN_KEY)) showGate();
