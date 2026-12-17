@@ -159,9 +159,14 @@ function chg(cur, prev, better = 'up') {
   const cls = better === 'none' ? '' : ((better === 'up') === (p >= 0) ? 'up' : 'dn');
   return `<small class="${cls}">${p >= 0 ? '+' : ''}${p.toFixed(0)}% จากเดือนก่อน</small>`;
 }
-const thumb = (c, cls = '') => { const u = safeUrl(c.thumb); const t = c.type === 'รีล' || c.type === 'วิดีโอ' ? '<span class="play" aria-hidden="true">▶</span>' : ''; return u ? `<a class="th ${cls}" href="${esc(safeUrl(c.url) || u)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">${t}</a>` : `<span class="th none ${cls}" aria-hidden="true">ไม่มีรูป</span>`; };
+const thumb = (c, cls = '') => { const u = safeUrl(c.thumb); const t = c.type === 'รีล' || c.type === 'วิดีโอ' ? '<span class="play" aria-hidden="true">▶</span>' : ''; return u ? `<a class="th ${cls}" href="${esc(fbUrl(c.url) || u)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">${t}</a>` : `<span class="th none ${cls}" aria-hidden="true">ไม่มีรูป</span>`; };
 addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.closest('.th')) { i.closest('.th').classList.add('none'); i.remove(); } }, true);
-const rowLink = c => `${safeUrl(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)}`;
+/* ลิงก์โพสต์: แบบเก่า facebook.com/<page>_<post> เปิดในแอป Facebook บนมือถือไม่ได้ เปลี่ยนเป็น facebook.com/<page>/posts/<post> */
+const fbUrl = u => { const m = String(u || '').match(/^https:\/\/www\.facebook\.com\/(\d+)_(\d+)\/?$/); return m ? `https://www.facebook.com/${m[1]}/posts/${m[2]}` : safeUrl(u); };
+const rowLink = c => {
+  if (notYetLive(c)) return `${esc(c.title)} <span class="tag wait" title="โพสต์ที่ตั้งเวลาไว้ จะเปิดดูได้เมื่อถึงเวลาโพสต์">ยังไม่ถึงเวลาโพสต์</span>`;
+  const u = fbUrl(c.url); return u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title);
+};
 
 /* ---------------- dashboard ---------------- */
 function renderDash() {
@@ -554,7 +559,7 @@ function renderContent() {
       <div class="cmeta"><span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
       <div class="ctitle">${rowLink(c)}</div>
       <details class="cmore"><summary>${esc([...new Set(g.map(x => pname(x.page_id)))].join(', '))}</summary>
-        ${g.map(x => `<div class="crow"><span class="code">${esc(x.code)}</span><span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${stTag(x.status)}${x.post_id ? (x.url ? `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
+        ${g.map(x => `<div class="crow"><span class="code">${esc(x.code)}</span><span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${stTag(x.status)}${x.post_id ? (notYetLive(x) ? '<span class="tag wait">ยังไม่ถึงเวลาโพสต์</span>' : fbUrl(x.url) ? `<a href="${esc(fbUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
       </details>
     </article>`;
   };
@@ -809,7 +814,7 @@ function renderReport() {
   $('#rTblHead').textContent = (rFresh ? 'คอนเทนต์ใหม่' : 'ทุกคอนเทนต์') + (br ? ` ที่ยิงในสาขา${br}` : ' (รวมทุกสาขา)');
   const card = r => {
     const c = R.codes[r.cid] || {}, post = r.cid.startsWith('POST:') ? r.cid.slice(5) : '';
-    const url = safeUrl(c.url) || (post ? 'https://www.facebook.com/' + post : '');
+    const url = fbUrl(c.url || (post ? 'https://www.facebook.com/' + post : ''));
     const name = c.code ? `<span class="code">${esc(c.code)}</span> <span class="clamp2">${esc(c.title)}</span>` : (c.title ? `<span class="clamp2">${esc(c.title)}</span>` : `<span class="mute">${esc(post ? 'โพสต์ ' + post.split('_')[1] : 'แอด ' + r.cid.replace(/^AD:/, ''))}</span>`);
     const n = r.cids ? r.cids.size : 1;
     return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${n > 1 ? `<div class="mute" style="font-size:12px">รวม ${n} โพสต์ที่รูปเหมือนกัน</div>` : ''}</div></div>`;

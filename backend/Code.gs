@@ -593,6 +593,14 @@ function importPosts(since, thumbsOnly) {
       const col = all.map(function (x) { const t = th[str_(x.post_id)]; if (t && t !== str_(x.thumb, 2000)) { thumbs++; return [t]; } return [x.thumb || '']; });
       if (thumbs) s.getRange(2, ti, all.length, 1).setValues(col);
     }
+    // ลิงก์โพสต์: ใช้ลิงก์จริงจาก Facebook (permalink) แทนลิงก์ที่ระบบสร้างเองตอนโพสต์ (เปิดในแอปมือถือได้)
+    const pl = {}; found.forEach(function (c) { if (c.url) pl[c.post_id] = c.url; });
+    const ui0 = H.indexOf('url') + 1;
+    if (all.length) {
+      let links = 0;
+      const col = all.map(function (x) { const u = pl[str_(x.post_id)]; if (u && u !== str_(x.url, 500)) { links++; return [u]; } return [x.url || '']; });
+      if (links) s.getRange(2, ui0, all.length, 1).setValues(col);
+    }
     if (thumbsOnly) { log_('ตั้งเวลา', 'อัปเดตรูปทัมเนล', { since: since, found: found.length, updated: thumbs }); return { since: since, found: found.length, thumbs: thumbs, notes: notes }; }
     const have = {}; all.forEach(function (x) { if (x.post_id) have[str_(x.post_id)] = 1; });
     // คอนเทนต์ที่โพสต์จากเว็บเป็นวิดีโอ/รีล (ตอนโพสต์ยังไม่มี Post ID) จับคู่ด้วย ID ของวิดีโอ
@@ -796,7 +804,7 @@ function publishContent(o) {
       const code = nextCode_(date, codes); codes.push(code);
       const row = {
         code: code, created_at: now_(), date: date, page_id: r.page_id, type: kind, title: title, product: str_(o.product, 100),
-        url: r.post_id ? 'https://www.facebook.com/' + r.post_id : '', post_id: r.post_id, by: who, note: note,
+        url: r.post_id ? 'https://www.facebook.com/' + String(r.post_id).replace('_', '/posts/') : '', post_id: r.post_id, by: who, note: note,
         status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '', source: 'web', updated_at: now_(), updated_by: who, thumb: '', media_id: r.media_id
       };
       out.push(toRow_('Contents', row)); r.code = code; r.content = contentOut_(row);
