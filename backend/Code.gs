@@ -65,7 +65,9 @@ const SH = {
   Posts:     ['story_id', 'page_id', 'created', 'title', 'picture', 'url', 'status', 'updated_at', 'ihash'],
   PIN:       ['name', 'team', 'pin'],
   Log:       ['at', 'who', 'action', 'detail'],
-  PubLog:    ['at', 'who', 'type', 'title', 'sched_at', 'pages', 'ok', 'fail', 'detail']
+  PubLog:    ['at', 'who', 'type', 'title', 'sched_at', 'pages', 'ok', 'fail', 'detail'],
+  // ลูกค้าจากศูนย์ข้อมูลลูกค้า (Business Suite) ไม่เก็บชื่อ/เบอร์ key = รหัสที่เบราว์เซอร์สร้างจากชื่อ+เวลา
+  Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at']
 };
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -210,10 +212,12 @@ function bootstrap(fromMonth) {
     if (r.ad_id) a.ads[str_(r.ad_id)] = 1;
   });
   const stats = Object.keys(agg).map(function (k) { const a = agg[k]; a.ads = Object.keys(a.ads).length; a.spend = Math.round(a.spend * 100) / 100; return a; });
+  const leads = leadsAgg_(fromMonth);
   const audiences = rows_('Audiences').map(function (a) { return { ad_account_id: str_(a.ad_account_id), id: str_(a.id), name: str_(a.name), kind: str_(a.kind) }; });
   const props = PropertiesService.getScriptProperties();
   return {
     me: CURRENT_, pages: pages_(), contents: contents, stats: stats, audiences: audiences, statuses: STATUSES,
+    leads: leads.rows, leadsInfo: leads.info,
     lastSync: props.getProperty('LAST_SYNC') || '', lastSyncNote: props.getProperty('LAST_SYNC_NOTE') || ''
   };
 }
@@ -370,6 +374,60 @@ function importStats(rows) {
     const res = upsertStats_(list);
     log_(CURRENT_.name, 'นำเข้า CSV', res);
     return { added: res.added, changed: res.changed, matched: list.filter(function (x) { return x.code; }).length, skipped: skipped.slice(0, 20), skippedCount: skipped.length };
+  } finally { lock.releaseLock(); }
+}
+
+// ---------------- ศูนย์ข้อมูลลูกค้า (ยอดจองรายแอดมิน รวมออร์แกนิก) ----------------
+function leadSrc_(s) { s = str_(s); return /เสียค่า|paid/i.test(s) ? 'ads' : 'organic'; }
+/** รวมเป็น (เดือน, เพจ, แอดมิน, แหล่ง) → จำนวนลูกค้า, จองแล้ว */
+function leadsAgg_(fromMonth) {
+  const s = ss_().getSheetByName('Leads'), agg = {}, info = {};
+  if (!s || s.getLastRow() < 2) return { rows: [], info: info };
+  rows_('Leads').forEach(function (r) {
+    const pid = str_(r.page_id), created = str_(r.created), m = str_(r.month) || created.slice(0, 7);
+    const inf = info[pid] || (info[pid] = { last: '', n: 0, up: '' });
+    inf.n++; if (created > inf.last) inf.last = created; if (str_(r.updated_at) > inf.up) inf.up = str_(r.updated_at);
+    if (m < fromMonth) return;
+    const owner = str_(r.owner) || 'Unassigned', src = leadSrc_(r.source);
+    const k = m + '|' + pid + '|' + owner + '|' + src;
+    const a = agg[k] || (agg[k] = { month: m, page_id: pid, owner: owner, src: src, leads: 0, conv: 0 });
+    a.leads++; if (String(r.conv) === '1' || r.conv === true || String(r.conv).toUpperCase() === 'TRUE') a.conv++;
+  });
+  return { rows: Object.keys(agg).map(function (k) { return agg[k]; }), info: info };
+}
+/** รับไฟล์ศูนย์ข้อมูลลูกค้าที่เบราว์เซอร์แปลงแล้ว (ไม่มีชื่อ/เบอร์) หาสาขาจาก Ad ID ถ้าไม่ได้ระบุ */
+function importLeads(o) {
+  o = o || {}; const rows = o.rows || [];
+  if (!Array.isArray(rows) || !rows.length) throw new Error('ไม่มีข้อมูล');
+  if (rows.length > 20000) throw new Error('ไฟล์ใหญ่เกิน 20,000 แถว');
+  let pid = mainPage_(o.page_id), how = 'เลือกเอง';
+  if (!pid) {
+    const adPage = {}; rows_('AdStats').forEach(function (r) { if (r.ad_id) adPage[str_(r.ad_id)] = str_(r.page_id); });
+    const vote = {}; rows.forEach(function (r) { const p = adPage[str_(r.ad_id)]; if (p) vote[p] = (vote[p] || 0) + 1; });
+    const best = Object.keys(vote).sort(function (a, b) { return vote[b] - vote[a]; })[0];
+    if (!best) throw new Error('หาสาขาจาก Ad ID ในไฟล์ไม่ได้ กรุณาเลือกสาขาก่อนนำเข้า');
+    pid = mainPage_(best); how = 'จาก Ad ID ' + vote[best] + ' แถว';
+  }
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    let s = ss_().getSheetByName('Leads');
+    if (!s) { s = ss_().insertSheet('Leads'); s.getRange(1, 1, 1, SH.Leads.length).setValues([SH.Leads]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:J').setNumberFormat('@'); }
+    const h = SH.Leads, n = s.getLastRow() - 1;
+    const all = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
+    const idx = {}; all.forEach(function (r, i) { idx[str_(r[0])] = i; });
+    const now = now_(); let added = 0, changed = 0;
+    rows.forEach(function (r) {
+      const key = str_(r.k, 80); const created = str_(r.created, 16);
+      if (!key || !/^\d{4}-\d{2}-\d{2}/.test(created)) return;
+      const row = toRow_('Leads', { key: key, page_id: pid, created: created, month: created.slice(0, 7), source: str_(r.source, 40),
+        channel: str_(r.channel, 40), stage: str_(r.stage, 60), conv: r.conv ? 1 : 0, owner: str_(r.owner, 60) || 'Unassigned',
+        ad_id: str_(r.ad_id, 30).replace(/\D/g, ''), updated_at: now });
+      if (idx[key] === undefined) { idx[key] = all.length; all.push(row); added++; }
+      else { const old = all[idx[key]]; if ([4, 6, 7, 8].some(function (j) { return String(old[j]) !== String(row[j]); })) changed++; all[idx[key]] = row; }
+    });
+    if (all.length) s.getRange(2, 1, all.length, h.length).setNumberFormat('@').setValues(all);
+    log_(CURRENT_.name, 'นำเข้าศูนย์ข้อมูลลูกค้า', { page_id: pid, added: added, changed: changed });
+    return { page_id: pid, how: how, added: added, changed: changed, total: rows.length };
   } finally { lock.releaseLock(); }
 }
 
@@ -1099,6 +1157,7 @@ const API_ = {
                       return updateAd(code, patch); } },
   saveManualStat: { teams: ['ads'], fn: saveManualStat },
   importStats:    { teams: ['ads'], fn: importStats },
+  importLeads:    { teams: null, fn: importLeads },
   syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
   importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } },
   adReport:       { teams: null, fn: function (f, t, posted) { return adReport(f, t, !!posted); } },
