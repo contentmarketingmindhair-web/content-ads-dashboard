@@ -640,12 +640,13 @@ function syncThisMonth() { syncMeta(+fmtDate_(new Date()).slice(8, 10)); }
  *  โพสต์ที่ตั้งเวลาจาก Meta Business Suite ดึงล่วงหน้าไม่ได้ (Facebook ไม่ส่งให้) จึงดึงทันทีที่โพสต์ขึ้นจริงแทน */
 function hourlyPosts() {
   const h = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H'));
-  if (h === 4) return; // รอบตี 4 ดึงอยู่แล้วใน nightlySync
+  // ทุก 15 นาทีเฉพาะ 07:00–22:59 (กลางคืนไม่มีคนโพสต์ และประหยัดโควตาเวลารันของ Google 90 นาที/วัน)
+  if (h < 7 || h >= 23) return;
   importPosts(fmtDate_(new Date(Date.now() - 86400000)));
 }
 function installNightlySync() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('hourlyPosts').timeBased().everyHours(1).create();
+  ScriptApp.newTrigger('hourlyPosts').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('nightlySync').timeBased().atHour(4).everyDays(1).inTimezone('Asia/Bangkok').create();
   // ข้อมูลโพสต์ที่ยิงแอด (วันที่โพสต์ รูป) แยกรอบ เพราะรวมกันอาจเกินเวลา 6 นาทีของ Apps Script
   ScriptApp.newTrigger('refreshPosts').timeBased().atHour(6).everyDays(1).inTimezone('Asia/Bangkok').create();
