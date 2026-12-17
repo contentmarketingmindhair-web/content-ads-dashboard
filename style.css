@@ -302,3 +302,6 @@ button.link{background:none;border:0;padding:4px 6px;min-height:0;color:var(--ac
 .qnote{font-size:12px!important}
 #cQueue{display:grid;gap:8px}
 #cQueue p{margin:0;font-size:14px}
+
+/* หน้าเข้าสู่ระบบ: ซ่อนแถบเมนูจนกว่าจะใส่ PIN ถูก */
+body.locked header nav,body.locked #who{display:none}

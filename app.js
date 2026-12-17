@@ -37,14 +37,14 @@ async function api(action, ...args) {
 function showGate(msg) {
   store.del(PIN_KEY); store.del(CACHE_KEY);
   document.querySelectorAll('main > section').forEach(s => s.hidden = true);
-  $('#gate').hidden = false; $('#who').textContent = '';
+  $('#gate').hidden = false; $('#who').textContent = ''; document.body.classList.add('locked');
   $('#pinErr').textContent = msg && !/ไม่ถูกต้อง/.test(msg) ? msg : (msg ? 'PIN ไม่ถูกต้อง' : '');
   $('#pin').focus();
 }
 $('#gate').addEventListener('submit', async e => {
   e.preventDefault(); const p = $('#pin').value.trim(); if (!p) return;
   store.set(PIN_KEY, p); $('#pin').value = ''; $('#pinErr').textContent = 'กำลังตรวจสอบ…';
-  try { await load(); $('#gate').hidden = true; $('#pinErr').textContent = ''; } catch (err) { if (!/PIN/.test(err.message)) $('#pinErr').textContent = err.message; }
+  try { await load(); $('#gate').hidden = true; $('#pinErr').textContent = ''; document.body.classList.remove('locked'); } catch (err) { if (!/PIN/.test(err.message)) $('#pinErr').textContent = err.message; }
 });
 
 async function load() {
