@@ -719,11 +719,38 @@ function syncThisMonth() { syncMeta(+fmtDate_(new Date()).slice(8, 10)); }
 /** เรียกใช้ 1 ครั้ง: ตั้งให้ดึงผลแอดทุกคืนตอนตี 4 */
 /** ทุก 1 ชั่วโมง: ดึงโพสต์ใหม่ของทุกเพจ (ตั้งแต่เมื่อวาน) เข้าหน้าบันทึกคอนเทนต์
  *  โพสต์ที่ตั้งเวลาจาก Meta Business Suite ดึงล่วงหน้าไม่ได้ (Facebook ไม่ส่งให้) จึงดึงทันทีที่โพสต์ขึ้นจริงแทน */
+/** รูปทัมเนลของคอนเทนต์ที่โพสต์จากเว็บแต่ยังไม่ขึ้นเพจ (ตั้งเวลาไว้) ดึงจากรูป/วิดีโอที่อัปโหลดไปแล้ว
+ *  ทุกวันตอน 7 โมงดึงใหม่ทั้งหมด (ลิงก์รูป Facebook หมดอายุ) เมื่อโพสต์ขึ้นจริง importPosts จะเปลี่ยนเป็นรูปของโพสต์จริงเอง */
+function fillPendingThumbs_(all, dry) {
+  const today = fmtDate_(new Date(Date.now() - 86400000)), daily = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H')) === 7;
+  const s = sheet_('Contents'), H = SH.Contents, ti = H.indexOf('thumb') + 1;
+  all = all || rows_('Contents');
+  const todo = all.filter(function (x) { return str_(x.source) === 'web' && str_(x.date) >= today && (x.media_id || x.post_id) && (dry || daily || !str_(x.thumb)); });
+  const toks = {}, out = [];
+  todo.forEach(function (x) {
+    const pid = str_(x.page_id);
+    try {
+      const tk = toks[pid] || (toks[pid] = pageToken_(pid));
+      let u = '';
+      if (x.media_id) {
+        const r = graph_(str_(x.media_id), { fields: 'images,picture' }, tk);
+        const im = (r.images || []).slice().sort(function (a, b) { return a.width - b.width; }).filter(function (i) { return i.width >= 300; })[0];
+        u = (im && im.source) || r.picture || '';
+      }
+      if (!u && x.post_id) { const r = graph_(str_(x.post_id), { fields: 'full_picture' }, tk); u = r.full_picture || ''; }
+      out.push({ code: x.code, ok: !!u });
+      if (u && !dry && /^https:/.test(u)) s.getRange(x._row, ti).setValue(str_(u, 2000));
+    } catch (e) { out.push({ code: x.code, err: str_(e.message, 120) }); }
+  });
+  return out;
+}
+function fillPendingThumbs() { const r = fillPendingThumbs_(); Logger.log(JSON.stringify(r)); return r; }
 function hourlyPosts() {
   const h = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H'));
   // ทุก 15 นาทีเฉพาะ 07:00–22:59 (กลางคืนไม่มีคนโพสต์ และประหยัดโควตาเวลารันของ Google 90 นาที/วัน)
   if (h < 7 || h >= 23) return;
   importPosts(fmtDate_(new Date(Date.now() - 86400000)));
+  try { fillPendingThumbs_(); } catch (e) {}
 }
 function installNightlySync() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
@@ -868,6 +895,14 @@ function publishContent(o) {
       out.push(toRow_('Contents', row)); r.code = code; r.content = contentOut_(row);
     });
     if (out.length) s.getRange(s.getLastRow() + 1, 1, out.length, SH.Contents.length).setValues(out);
+    if (out.length && at) {
+      try {
+        const mine = {}; results.forEach(function (r) { if (r.code) mine[r.code] = r; });
+        const rows = rows_('Contents').filter(function (x) { return mine[x.code]; });
+        fillPendingThumbs_(rows);
+        rows_('Contents').forEach(function (x) { if (mine[x.code] && x.thumb) mine[x.code].content.thumb = str_(x.thumb, 2000); });
+      } catch (e) {}
+    }
     log_(who, 'โพสต์จากเว็บ', { type: kind, at: at, pages: pages.length, ok: out.length, files: files.length });
     try {
       pubLogSheet_().appendRow(toRow_('PubLog', {
