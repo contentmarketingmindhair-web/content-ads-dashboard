@@ -323,3 +323,24 @@ table.days tbody tr{cursor:pointer}
 table.days tbody tr:hover{background:color-mix(in srgb,var(--acc) 6%,transparent)}
 table.days tbody tr.sel{background:color-mix(in srgb,var(--acc) 13%,transparent);box-shadow:inset 3px 0 0 var(--acc)}
 table.days thead th{position:sticky;top:0;background:var(--card,Canvas);z-index:1}
+a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none;font-weight:500;white-space:nowrap}
+a.btn:hover{border-color:var(--mute)}
+a.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+a.btn.sm{min-height:34px;padding:4px 12px;font-size:14px}
+details.fix{border:1px solid var(--line);border-inline-start:4px solid var(--fixc,var(--line));border-radius:12px;margin:0 0 10px;background:var(--card)}
+details.fix.warn{--fixc:light-dark(#d97706,#fbbf24)}
+details.fix.bad{--fixc:light-dark(#b3261e,#ff8a80)}
+details.fix.info{--fixc:light-dark(#2563eb,#93c5fd)}
+details.fix summary{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;list-style:none}
+details.fix summary::-webkit-details-marker{display:none}
+details.fix summary::before{content:'▸';color:var(--mute);transition:transform .15s}
+details.fix[open] summary::before{transform:rotate(90deg)}
+details.fix summary b{flex:1 1 auto;font-size:15px}
+details.fix .cnt{min-width:28px;text-align:center;padding:2px 9px;border-radius:999px;background:color-mix(in srgb,var(--fixc) 16%,transparent);color:var(--fixc);font-weight:700;font-size:14px}
+details.fix .how{margin:0 14px 10px;font-size:13px;color:var(--mute)}
+details.fix ul{list-style:none;margin:0;padding:0 14px 8px;max-height:420px;overflow:auto}
+details.fix li{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+details.fix li>div:first-child{flex:1 1 auto;min-width:0;display:grid}
+details.fix li small{color:var(--mute);font-size:13px}
+details.fix .btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:560px){details.fix li{flex-wrap:wrap}details.fix .btns{width:100%;justify-content:stretch}details.fix .btns>*{flex:1 1 0}}
