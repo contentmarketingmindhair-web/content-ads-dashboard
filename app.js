@@ -842,6 +842,9 @@ $('#rTbl').onclick = e => {
 /* ---------------- start ---------------- */
 /* ---------------- แอดมินรับจอง (ไฟล์ศูนย์ข้อมูลลูกค้า) ----------------
    แปลงไฟล์ในเบราว์เซอร์ ส่งไปหลังบ้านเฉพาะวันที่ แหล่งที่มา ระยะ แอดมิน และ Ad ID (ไม่ส่งชื่อ/เบอร์/อีเมล) */
+// ชื่อในเฟซบุ๊ก (คำแรก) → ชื่อเล่นแอดมิน เพิ่มแอดมินใหม่ที่นี่
+const ADMIN_NICK = {faii: 'ฝ้าย', boling: 'โบ', looknam: 'น้ำ', aoy: 'ออย', 'วรรษมน': 'แพรว', pichada: 'ฟิลม์'};
+const nick = o => o === 'Unassigned' ? '' : ADMIN_NICK[String(o).trim().split(/\s+/)[0].toLowerCase()] || o;
 const leadsIn = (m, pg) => (D.leads || []).filter(x => x.month === m && (!pg || x.page_id === pg));
 const organicConv = (m, pg) => leadsIn(m, pg).filter(x => x.src === 'organic').reduce((t, x) => t + num(x.conv), 0);
 function renderLeads() {
@@ -855,10 +858,18 @@ function renderLeads() {
   const t = sum(rows), un = sum(rows.filter(r => r.owner === 'Unassigned'));
   $('#lKpis').innerHTML = [['ลูกค้าที่ทักมา', fmt(t.leads), 1], ['จองแล้ว', fmt(t.conv), 1], ['อัตราปิดการจอง', pct(t.conv, t.leads)], ['จองจากแอด', fmt(t.ads)], ['จองออร์แกนิก (ทักมาเอง)', fmt(t.org)], ['ยังไม่มีแอดมินรับ', fmt(un.leads - un.conv)]]
     .map(([l, v, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div></div>`).join('');
+  // อันดับแอดมิน (รวมทุกสาขาที่เลือก ตามชื่อเล่น)
+  const byN = {}; rows.filter(r => r.owner !== 'Unassigned').forEach(r => { const n = nick(r.owner); (byN[n] = byN[n] || {n, rs: [], br: new Set()}).rs.push(r); byN[n].br.add(r.page_id); });
+  const top = Object.values(byN).map(x => ({...x, ...sum(x.rs)})).sort((a, b) => b.conv - a.conv || b.leads - a.leads);
+  const mxc = Math.max(1, ...top.map(x => x.conv));
+  $('#lTopTitle').textContent = `ใครได้ยอดจองเท่าไร · ${mLong(m)}${pg ? ' · ' + pname(pg) : ''}`;
+  $('#lTop').innerHTML = top.length ? top.map((x, i) => `<div class="row"><span class="lab">${i + 1}. ${esc(x.n)}${pg ? '' : `<br><small class="mute">${esc([...x.br].map(pname).join(', '))}</small>`}</span><div class="trk"><div class="bl"><div class="b s" style="width:${x.conv / mxc * 60}%"></div><span class="num">${fmt(x.conv)}</span> จอง</div><div class="mute">จากแอด ${fmt(x.ads)} · ออร์แกนิก ${fmt(x.org)} · ดูแลลูกค้า ${fmt(x.leads)} คน (ปิดได้ ${pct(x.conv, x.leads)})</div></div></div>`).join('')
+    + (un.conv ? `<p class="mute" style="font-size:13px;margin:8px 0 0">จองแล้วแต่ยังไม่ได้ระบุแอดมิน ${fmt(un.conv)} คน (ให้แอดมินกดรับลูกค้าในศูนย์ข้อมูลลูกค้า)</p>` : '')
+    : '<div class="empty">ยังไม่มีข้อมูลของเดือนนี้</div>';
   // รายแอดมิน
   const byA = {}; rows.forEach(r => { const k = (pg ? '' : r.page_id) + '|' + r.owner; (byA[k] = byA[k] || {page_id: r.page_id, owner: r.owner, rs: []}).rs.push(r); });
   const adm = Object.values(byA).map(x => ({...x, ...sum(x.rs)})).sort((a, b) => b.conv - a.conv || b.leads - a.leads);
-  const who = o => o === 'Unassigned' ? '<span class="mute">ยังไม่มีคนรับ</span>' : esc(o);
+  const who = o => o === 'Unassigned' ? '<span class="mute">ยังไม่มีคนรับ</span>' : nick(o) !== o ? `${esc(nick(o))} <small class="mute">${esc(o)}</small>` : esc(o);
   $('#lAdmTitle').textContent = 'ยอดจองรายแอดมิน' + (pg ? ' · ' + pname(pg) : ' (ทุกสาขา)');
   $('#lAdmTbl').innerHTML = adm.length ? `<thead><tr><th>แอดมิน</th>${pg ? '' : '<th>สาขา</th>'}<th class="n">ลูกค้าที่ดูแล</th><th class="n">จองแล้ว</th><th class="n">อัตราปิด</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th></tr></thead><tbody>${
     adm.map(r => `<tr><td>${who(r.owner)}</td>${pg ? '' : `<td>${esc(pname(r.page_id))}</td>`}<td class="n">${fmt(r.leads)}</td><td class="n"${r.conv ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.conv)}</td><td class="n">${pct(r.conv, r.leads)}</td><td class="n">${fmt(r.ads)}</td><td class="n">${fmt(r.org)}</td></tr>`).join('')}</tbody>`
