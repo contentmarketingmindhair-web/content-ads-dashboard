@@ -3,7 +3,8 @@
 # ต้องตั้ง env: CAD_API_URL (URL /exec ของ Apps Script) และ CAD_AI_KEY (AI_KEY จาก Script Properties)
 #
 #   tools/cad.sh pages
-#   tools/cad.sh logContent '{"date":"2026-12-16","page_id":"104344895392053","type":"รีล","title":"...","url":"https://...","post_id":"104344895392053_123","product":"ทำสีผม"}'
+#   tools/cad.sh types
+#   tools/cad.sh logContent '{"date":"2026-12-16","page_id":"104344895392053","type":"วิดีโอทรงผม","title":"...","url":"https://...","post_id":"104344895392053_123","product":"ทำสีผม"}'
 #   tools/cad.sh findContent 'C2612-003'
 #   tools/cad.sh pickedForAds
 #   tools/cad.sh audiences 567847312675755

@@ -75,6 +75,7 @@ const SH = {
   Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
   Posts:     ['story_id', 'page_id', 'created', 'title', 'picture', 'url', 'status', 'updated_at', 'ihash'],
   PIN:       ['name', 'team', 'pin', 'owner'],
+  Types:     ['name', 'added_by', 'added_at'],
   Log:       ['at', 'who', 'action', 'detail'],
   PubLog:    ['at', 'who', 'type', 'title', 'sched_at', 'pages', 'ok', 'fail', 'detail'],
   // คิวโพสต์อินสตาแกรม (อินสตาแกรมไม่มีระบบตั้งเวลาให้ ระบบโพสต์เองตามเวลา ช้าได้ไม่เกิน 15 นาที)
@@ -173,6 +174,31 @@ function auth_(pin) {
 function need_(u, teams) { if (teams && teams.indexOf(u.team) < 0 && u.team !== 'admin') throw new Error('ไม่มีสิทธิ์ทำรายการนี้'); }
 function clearPinCache() { CacheService.getScriptCache().remove('pins_v1'); }
 
+// ---------------- ประเภทคอนเทนต์ (แท็บ Types เพิ่มเองได้จากหน้าเว็บ ลบได้ในชีต) ----------------
+const DEFAULT_TYPES = ['รูปทรงผม', 'วิดีโอทรงผม', 'รีวิว', 'รูปคอนทราส', 'วิดีโอคอนทราส', 'รูปGEN'];
+function types_() {
+  let s = ss_().getSheetByName('Types');
+  if (!s) {
+    s = ss_().insertSheet('Types');
+    s.getRange('A:C').setNumberFormat('@');
+    s.getRange(1, 1, 1, SH.Types.length).setValues([SH.Types]).setFontWeight('bold'); s.setFrozenRows(1);
+  }
+  if (s.getLastRow() < 2) s.getRange(2, 1, DEFAULT_TYPES.length, 3).setValues(DEFAULT_TYPES.map(function (t) { return [t, 'ระบบ', now_()]; }));
+  return rows_('Types').map(function (r) { return str_(r.name); }).filter(function (t, i, a) { return t && a.indexOf(t) === i; });
+}
+function addType(name) {
+  name = str_(name, 30).replace(/\s+/g, ' ').trim();
+  if (!name) throw new Error('กรุณาใส่ชื่อประเภท');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const cur = types_();
+    if (cur.indexOf(name) >= 0) return cur;
+    sheet_('Types').appendRow([name, CURRENT_ ? CURRENT_.name : 'AI', now_()]);
+    log_(CURRENT_ ? CURRENT_.name : 'AI', 'เพิ่มประเภทคอนเทนต์', { name: name });
+    return cur.concat([name]);
+  } finally { lock.releaseLock(); }
+}
+
 // ---------------- ข้อมูลหลัก ----------------
 function pages_() {
   return rows_('Pages').filter(function (p) { return String(p.active).toUpperCase() !== 'FALSE'; }).map(function (p) {
@@ -255,7 +281,7 @@ function bootstrap(fromMonth) {
   const audiences = rows_('Audiences').map(function (a) { return { ad_account_id: str_(a.ad_account_id), id: str_(a.id), name: str_(a.name), kind: str_(a.kind) }; });
   const props = PropertiesService.getScriptProperties();
   return {
-    me: CURRENT_, pages: pages_(), contents: contents, stats: stats, audiences: audiences, statuses: STATUSES,
+    me: CURRENT_, pages: pages_(), contents: contents, stats: stats, audiences: audiences, statuses: STATUSES, types: types_(),
     leads: leads.rows, leadsInfo: leads.info,
     lastSync: props.getProperty('LAST_SYNC') || '', lastSyncNote: props.getProperty('LAST_SYNC_NOTE') || ''
   };
@@ -996,7 +1022,7 @@ function publishContent(o) {
   const kindOf_ = function (fs) {
     const vids = fs.filter(function (f) { return /^video\//.test(f.getMimeType()); }).length;
     if (vids && fs.length > 1) throw new Error('วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป');
-    if (vids) return str_(o.type, 30) === 'รีล' ? 'รีล' : 'วิดีโอ';
+    if (vids) return o.reel || str_(o.type, 30) === 'รีล' ? 'รีล' : 'วิดีโอ';
     return fs.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
   };
   const kinds = {}; pages.forEach(function (pid) { kinds[pid] = kindOf_(filesOf(pid)); });
@@ -1027,7 +1053,7 @@ function publishContent(o) {
       if (!r.ok) return;
       const code = nextCode_(date, codes); codes.push(code);
       const row = {
-        code: code, created_at: now_(), date: date, page_id: r.page_id, type: kinds[r.page_id], title: title, product: str_(o.product, 100),
+        code: code, created_at: now_(), date: date, page_id: r.page_id, type: str_(o.type, 30) || kinds[r.page_id], title: title, product: str_(o.product, 100),
         url: r.post_id ? 'https://www.facebook.com/' + String(r.post_id).replace('_', '/posts/') : '', post_id: r.post_id, by: who, note: note,
         status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '', source: 'web', updated_at: now_(), updated_by: who, thumb: '', media_id: r.media_id
       };
@@ -1467,6 +1493,7 @@ const API_ = {
   finishUpload:   { teams: ['content'], fn: finishUpload },
   publishContent: { teams: ['content'], fn: publishContent },
   publishLog:     { teams: null, fn: publishLog },
+  addType:        { teams: ['content'], fn: addType },
   scheduledPosts: { teams: null, fn: scheduledPosts },
   retryIg:        { teams: ['content'], fn: retryIg },
   updateAd:       { teams: ['content', 'ads'], fn: function (code, patch) {
@@ -1486,6 +1513,7 @@ const API_ = {
 // ช่องสำหรับ AI (Codex / Claude Code) ใช้ AI_KEY แทน PIN
 const AI_API_ = {
   pages:        function () { return pages_(); },
+  types:        function () { return types_(); },
   logContent:   function (o) { return saveContent(o, 'ai'); },
   findContent:  function (q) {
     q = str_(q).toLowerCase();

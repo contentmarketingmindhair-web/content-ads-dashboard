@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797528491">
+<link rel="stylesheet" href="style.css?v=1797529087">
 </head>
 <body>
 <header><div class="wrap">
@@ -116,6 +116,7 @@
     <div id="fPrev" class="fprev"></div>
     <label class="chk splitchk"><input type="checkbox" id="fSplit"> แยกรูปตามสาขา: แคปชันและเวลาเดียวกัน แต่ละเพจได้รูปของตัวเอง (อ่านชื่อสาขาจากชื่อไฟล์)</label>
     <small id="fSplitHint" class="mute ighint" hidden></small>
+    <label class="chk" id="fReelL" hidden><input type="checkbox" id="fReel"> ลงวิดีโอเป็นรีล</label>
     <label class="fcap">ข้อความโพสต์ (แคปชัน)<textarea id="fCaption" rows="5" placeholder="ข้อความที่จะขึ้นในโพสต์"></textarea></label>
     <fieldset class="pick"><legend>โพสต์ลงเพจ</legend>
       <label class="chk all"><input type="checkbox" id="fAll"> เลือกทุกเพจ</label>
@@ -133,7 +134,10 @@
   </div>
   <div class="two">
     <label class="logonly">วันที่ลงโพสต์<input type="date" id="fDate" required></label>
-    <label>ประเภท<select id="fType"><option>รูปภาพ</option><option>วิดีโอ</option><option>รีล</option><option>อัลบั้ม</option><option>ไลฟ์</option><option>อื่นๆ</option></select></label>
+    <div class="ftype"><label for="fType">ประเภท</label>
+      <div class="ftrow"><select id="fType"></select><button type="button" id="fTypeAdd" class="sm" title="เพิ่มประเภทใหม่" aria-label="เพิ่มประเภทใหม่" aria-expanded="false">+</button></div>
+      <div class="ftrow" id="fTypeNew" hidden><input id="fTypeName" maxlength="30" placeholder="ชื่อประเภทใหม่"><button type="button" id="fTypeSave" class="sm primary">เพิ่ม</button></div>
+    </div>
   </div>
   <label class="logonly">เพจ (สาขา)<select id="fPage"></select></label>
   <label class="third">หัวข้อ / ชื่อคอนเทนต์<input id="fTitle" maxlength="300" placeholder="ถ้าเว้นว่าง จะใช้บรรทัดแรกของแคปชัน"></label>
@@ -326,7 +330,7 @@
   <span class="err" id="bMsg" role="status"></span>
 </form></dialog>
 
-<script src="config.js?v=1797528491"></script>
-<script src="app.js?v=1797528491"></script>
+<script src="config.js?v=1797529087"></script>
+<script src="app.js?v=1797529087"></script>
 </body>
 </html>
