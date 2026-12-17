@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797521421">
+<link rel="stylesheet" href="style.css?v=1797523769">
 </head>
 <body>
 <header><div class="wrap">
@@ -19,6 +19,7 @@
     <a href="#fresh" data-v="fresh">คอนเทนต์ใหม่</a>
     <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
     <a href="#leads" data-v="leads">แอดมินรับจอง</a>
+    <a href="#orders" data-v="orders">คำสั่งซื้อ</a>
   </nav>
   <span id="who"></span>
 </div></header>
@@ -238,19 +239,6 @@
     <div class="scroll"><table class="stack" id="lBrTbl"></table></div>
     <p class="mute" style="font-size:13px;margin:8px 0 0">"จองแล้ว" นับจากลูกค้าที่แอดมินเปลี่ยนระยะเป็น "สร้างคอนเวอร์ชั่นแล้ว" ส่วนยอดจองในหน้าภาพรวมนับจากคำสั่งซื้อ 1 บาท ถ้าตัวเลขสองที่ต่างกันมาก แปลว่าแอดมินยังเปลี่ยนระยะไม่ครบ</p>
   </div>
-  <div class="card panel">
-    <h2 id="oTitle">ยอดจองรายคน (จากคำสั่งซื้อ)</h2>
-    <p class="mute" style="font-size:13px;margin:0 0 10px">จับคู่ชื่อลูกค้าในคำสั่งซื้อกับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแล มาจากแอดหรือทักมาเอง และจองกี่คน (นับเฉพาะคำสั่งซื้อที่ "ชำระเงินแล้ว")</p>
-    <div id="oBox"><div class="empty">กำลังโหลด…</div></div>
-  </div>
-  <div class="card" style="display:grid;gap:14px">
-    <h3 style="margin:0">วางรายการคำสั่งซื้อ</h3>
-    <p class="mute" style="margin:0">Business Suite › เครื่องมือทั้งหมด › คำสั่งซื้อ › เลือกช่วงวันที่ แล้วเลื่อนลงให้รายการโหลดครบ › กด Cmd+A (Windows: Ctrl+A) แล้ว Cmd+C › มาวางในช่องนี้ ทีละสาขา วางซ้ำได้ ระบบไม่นับซ้ำ (ใช้เลขคำสั่งซื้อ)</p>
-    <textarea id="oText" rows="5" placeholder="วางข้อความจากหน้าคำสั่งซื้อที่นี่"></textarea>
-    <label style="max-width:320px">สาขาของคำสั่งซื้อนี้<select id="oPage"><option value="">เลือกสาขา</option></select></label>
-    <div class="acts"><button class="pri" id="oGo" disabled>บันทึกคำสั่งซื้อ</button></div>
-    <span class="mute" id="oMsg" role="status"></span>
-  </div>
   <div class="card" style="display:grid;gap:14px">
     <h3 style="margin:0">อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้า</h3>
     <p class="mute" style="margin:0">Business Suite › ศูนย์ข้อมูลลูกค้า › ปุ่มดาวน์โหลด (ลูกศรลง) ได้ไฟล์ .csv แล้วลากมาวางที่นี่ ทีละสาขา อัปโหลดซ้ำได้ ระบบอัปเดตแถวเดิมให้ เก็บชื่อลูกค้าไว้จับคู่กับคำสั่งซื้อ ไม่ส่งเบอร์โทรและอีเมลออกจากเครื่องนี้</p>
@@ -263,6 +251,27 @@
     <label style="max-width:320px">สาขาของไฟล์นี้<select id="lUpPage"><option value="">ให้ระบบหาเองจาก Ad ID</option></select></label>
     <div class="acts"><button class="pri" id="lGo" disabled>นำเข้า</button></div>
     <span class="mute" id="lMsg" role="status"></span>
+  </div>
+</section>
+<section id="v-orders" hidden>
+  <h1>คำสั่งซื้อ</h1>
+  <p class="sub">ยอดจองรายคนจากคำสั่งซื้อใน Business Suite จับคู่กับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแลลูกค้าคนไหน</p>
+  <div class="bar card tools">
+    <label style="flex:1 1 180px">เดือน<select id="oMonth"></select></label>
+    <label style="flex:1 1 180px">สาขา<select id="oBranch"><option value="">ทุกสาขา</option></select></label>
+  </div>
+  <div class="card panel">
+    <h2 id="oTitle">ยอดจองรายคน (จากคำสั่งซื้อ)</h2>
+    <p class="mute" style="font-size:13px;margin:0 0 10px">จับคู่ชื่อลูกค้าในคำสั่งซื้อกับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแล มาจากแอดหรือทักมาเอง และจองกี่คน (นับเฉพาะคำสั่งซื้อที่ "ชำระเงินแล้ว")</p>
+    <div id="oBox"><div class="empty">กำลังโหลด…</div></div>
+  </div>
+  <div class="card" style="display:grid;gap:14px">
+    <h3 style="margin:0">วางรายการคำสั่งซื้อ</h3>
+    <p class="mute" style="margin:0">Business Suite › เครื่องมือทั้งหมด › คำสั่งซื้อ › เลือกช่วงวันที่ แล้วเลื่อนลงให้รายการโหลดครบ › กด Cmd+A (Windows: Ctrl+A) แล้ว Cmd+C › มาวางในช่องนี้ ทีละสาขา วางซ้ำได้ ระบบไม่นับซ้ำ (ใช้เลขคำสั่งซื้อ)</p>
+    <textarea id="oText" rows="5" placeholder="วางข้อความจากหน้าคำสั่งซื้อที่นี่"></textarea>
+    <label style="max-width:320px">สาขาของคำสั่งซื้อนี้<select id="oPage"><option value="">เลือกสาขา</option></select></label>
+    <div class="acts"><button class="pri" id="oGo" disabled>บันทึกคำสั่งซื้อ</button></div>
+    <span class="mute" id="oMsg" role="status"></span>
   </div>
 </section>
 </main>
@@ -301,7 +310,7 @@
   <span class="err" id="bMsg" role="status"></span>
 </form></dialog>
 
-<script src="config.js?v=1797521421"></script>
-<script src="app.js?v=1797521421"></script>
+<script src="config.js?v=1797523769"></script>
+<script src="app.js?v=1797523769"></script>
 </body>
 </html>

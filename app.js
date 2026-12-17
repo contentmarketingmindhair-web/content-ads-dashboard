@@ -112,7 +112,7 @@ function simGroups(items) {
 }
 
 /* ---------------- routing / roles ---------------- */
-const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh', 'leads'];
+const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh', 'leads', 'orders'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
 function route() {
   if (!D) return;
@@ -892,7 +892,6 @@ function renderLeads() {
   fillSelect($('#lMonth'), ms.map(m => [m, mLong(m)]), $('#lMonth').value || ms[0]);
   fillSelect($('#lPage'), D.pages.map(p => [p.page_id, p.short]));
   fillSelect($('#lUpPage'), D.pages.map(p => [p.page_id, p.short]));
-  fillSelect($('#oPage'), D.pages.map(p => [p.page_id, p.short]));
   const m = $('#lMonth').value, pg = $('#lPage').value, rows = leadsIn(m, pg);
   const sum = rs => { const a = {leads: 0, conv: 0, ads: 0, org: 0}; for (const r of rs) { a.leads += num(r.leads); a.conv += num(r.conv); a[r.src === 'ads' ? 'ads' : 'org'] += num(r.conv); } return a; };
   const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
@@ -921,13 +920,20 @@ function renderLeads() {
     .sort((a, b) => b.conv - a.conv || b.ord - a.ord);
   $('#lBrTbl').innerHTML = `<thead><tr><th>สาขา</th><th class="n">ลูกค้าที่ทักมา</th><th class="n">จองแล้ว</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th><th class="n">ยังไม่มีคนรับ</th><th class="n">ยอดจองจากคำสั่งซื้อ</th><th>ข้อมูลถึงวันที่</th></tr></thead><tbody>${
     br.map(r => `<tr><td>${esc(r.p.short)}</td><td class="n">${r.inf ? fmt(r.leads) : '-'}</td><td class="n">${r.inf ? fmt(r.conv) : '-'}</td><td class="n">${r.inf ? fmt(r.ads) : '-'}</td><td class="n">${r.inf ? fmt(r.org) : '-'}</td><td class="n">${r.inf ? fmt(r.un.leads - r.un.conv) : '-'}</td><td class="n">${fmt(r.ord)}</td><td>${r.inf ? esc(r.inf.last.slice(0, 10)) : '<span class="mute">ยังไม่เคยอัปโหลด</span>'}</td></tr>`).join('')}</tbody>`;
-  loadCases();
 }
 /* ---------- ยอดจองรายคน: คำสั่งซื้อ × ศูนย์ข้อมูลลูกค้า ---------- */
-let caseSeq = 0, caseQ = '';
+let caseSeq = 0, caseQ = '', caseDay = '';
+function renderOrders() {
+  const ms = [...new Set([thisMonth(), ...(D.leads || []).map(r => r.month)])].filter(Boolean).sort().reverse();
+  fillSelect($('#oMonth'), ms.map(m => [m, mLong(m)]), $('#oMonth').value || ms[0]);
+  fillSelect($('#oBranch'), [...D.pages.map(p => [p.page_id, p.short])], $('#oBranch').value);
+  fillSelect($('#oPage'), [...D.pages.map(p => [p.page_id, p.short])], $('#oPage').value);
+  loadCases();
+}
+$('#oMonth').onchange = $('#oBranch').onchange = () => { caseDay = ''; loadCases(); };
 const PAID = st => /ชำระเงินแล้ว|paid/i.test(st);
 async function loadCases() {
-  const m = $('#lMonth').value, pg = $('#lPage').value, my = ++caseSeq;
+  const m = $('#oMonth').value, pg = $('#oBranch').value, my = ++caseSeq;
   if (!m) return;
   try { const r = await api('leadCases', {month: m, page_id: pg}); if (my === caseSeq) renderCases(r, m, pg); }
   catch (e) { if (my === caseSeq) $('#oBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
@@ -951,12 +957,21 @@ function renderCases(r, m, pg) {
     const adm = Object.values(by).sort((a, b) => b.ppl - a.ppl);
     if (adm.length) h += `<h3 style="margin:4px 0 8px;font-size:15px">จำนวนคนที่จองต่อแอดมิน</h3><div class="scroll"><table class="stack"><thead><tr><th>แอดมิน</th><th class="n">จองกี่คน</th><th class="n">คำสั่งซื้อ</th><th class="n">จากแอด</th><th class="n">ทักมาเอง</th></tr></thead><tbody>${
       adm.map(a => `<tr><td>${esc(a.n)}</td><td class="n" style="color:var(--acc);font-weight:700">${fmt(a.ppl)}</td><td class="n">${fmt(a.ord)}</td><td class="n">${fmt(a.ads)}</td><td class="n">${fmt(a.org)}</td></tr>`).join('')}</tbody></table></div>`;
-    // ตารางรายคน
+    // รายวัน: สรุปทีละวัน กดวันเพื่อดูรายชื่อ
+    const days = {};
+    r.orders.forEach(o => { const d = o.at.slice(0, 10), x = days[d] || (days[d] = {d, ord: 0, ppl: 0, ads: 0, org: 0, lost: 0, unpaid: 0});
+      x.ord++; if (PAID(o.status)) { x.ppl += num(o.amount); if (o.src === 'ads') x.ads += num(o.amount); else if (o.src === 'organic') x.org += num(o.amount); else x.lost++; } else x.unpaid++; });
+    const dl = Object.values(days).sort((a, b) => b.d.localeCompare(a.d));
+    if (!days[caseDay]) caseDay = dl.length ? dl[0].d : '';
     const q = caseQ.trim().toLowerCase();
-    const list = r.orders.filter(o => !q || o.name.toLowerCase().includes(q) || (nick(o.owner) || '').toLowerCase().includes(q)).sort((a, b) => b.at.localeCompare(a.at));
-    h += `<h3 style="margin:16px 0 8px;font-size:15px">รายการคำสั่งซื้อ</h3><input id="oQ" type="search" placeholder="ค้นหาชื่อลูกค้าหรือแอดมิน" value="${esc(caseQ)}" style="max-width:320px;margin-bottom:8px">
-      <div class="scroll"><table class="stack"><thead><tr><th>ลูกค้า</th>${pg ? '' : '<th>สาขา</th>'}<th>วันที่สร้างคำสั่งซื้อ</th><th class="n">คน</th><th>สถานะ</th><th>แอดมิน</th><th>มาจาก</th></tr></thead><tbody>${
-      list.map(o => `<tr${PAID(o.status) ? '' : ' class="mute"'}><td>${esc(o.name)}<br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(o.at)}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}</td><td>${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
+    const list = r.orders.filter(o => q ? (o.name.toLowerCase().includes(q) || (nick(o.owner) || '').toLowerCase().includes(q)) : o.at.slice(0, 10) === caseDay).sort((a, b) => b.at.localeCompare(a.at));
+    h += `<h3 style="margin:16px 0 8px;font-size:15px">รายวัน <small class="mute" style="font-weight:400">กดที่วันเพื่อดูรายชื่อลูกค้า</small></h3>
+      <div class="scroll" style="max-height:280px;overflow:auto"><table class="stack days"><thead><tr><th>วันที่</th><th class="n">คำสั่งซื้อ</th><th class="n">จองแล้ว (คน)</th><th class="n">จากแอด</th><th class="n">ทักมาเอง</th><th class="n">ยังไม่ชำระ</th><th class="n">หาแชตไม่เจอ</th></tr></thead><tbody>${
+      dl.map(x => `<tr data-day="${x.d}" tabindex="0"${!q && x.d === caseDay ? ' class="sel" aria-selected="true"' : ''}><td>${esc(dLabel(x.d))}</td><td class="n">${fmt(x.ord)}</td><td class="n" style="color:var(--acc);font-weight:700">${fmt(x.ppl)}</td><td class="n">${fmt(x.ads)}</td><td class="n">${fmt(x.org)}</td><td class="n">${x.unpaid ? fmt(x.unpaid) : '-'}</td><td class="n">${x.lost ? `<span class="bad">${fmt(x.lost)}</span>` : '-'}</td></tr>`).join('')}</tbody></table></div>
+      <div class="bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 8px"><h3 style="margin:0;font-size:15px;flex:1 1 auto">${q ? `ผลค้นหา "${esc(caseQ.trim())}" ทั้งเดือน` : `ลูกค้าวันที่ ${esc(dLabel(caseDay))}`} <small class="mute" style="font-weight:400">${fmt(list.length)} รายการ</small></h3>
+      <input id="oQ" type="search" placeholder="ค้นหาชื่อลูกค้าหรือแอดมิน (ทั้งเดือน)" value="${esc(caseQ)}" style="max-width:300px"></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>ลูกค้า</th>${pg ? '' : '<th>สาขา</th>'}<th>เวลา</th><th class="n">คน</th><th>สถานะ</th><th>แอดมิน</th><th>มาจาก</th></tr></thead><tbody>${
+      list.map(o => `<tr${PAID(o.status) ? '' : ' class="mute"'}><td>${esc(o.name)}<br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(q ? dLabel(o.at.slice(0, 10)) + ' ' + o.at.slice(11) : o.at.slice(11))}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}</td><td>${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
     // ไม่ตรงกัน
     if (lost.length || r.noOrder.length) {
       h += `<h3 style="margin:16px 0 8px;font-size:15px">ไม่ตรงกัน (ตามเช็ก)</h3><div class="mism">`;
@@ -970,6 +985,7 @@ function renderCases(r, m, pg) {
   if (noName.length) warn.push(`ต้องอัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าใหม่อีกครั้ง (ระบบเพิ่งเริ่มเก็บชื่อ) เพื่อจับคู่ได้: ${noName.map(pname).join(', ')}`);
   if (warn.length) h += `<p class="mute" style="font-size:13px;margin:10px 0 0">${warn.map(esc).join('<br>')}</p>`;
   $('#oBox').innerHTML = h;
+  $('#oBox').querySelectorAll('tr[data-day]').forEach(tr => { tr.onclick = tr.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault?.(); caseDay = tr.dataset.day; caseQ = ''; renderCases(r, m, pg); }; });
   const qi = $('#oQ'); if (qi) qi.oninput = () => { caseQ = qi.value; const pos = qi.selectionStart; renderCases(r, m, pg); const n = $('#oQ'); n.focus(); n.setSelectionRange(pos, pos); };
 }
 /* แปลงข้อความที่คัดลอกจากหน้าคำสั่งซื้อ: ชื่อ / #เลข / วันที่ / สถานะ / ฿จำนวน */
@@ -1015,7 +1031,7 @@ $('#oGo').onclick = async () => {
   try {
     const r = await api('importOrders', {page_id: $('#oPage').value, rows: oRows});
     $('#oMsg').textContent = `บันทึกแล้ว: สาขา${pname(r.page_id)} ใหม่ ${fmt(r.added)} รายการ อัปเดต ${fmt(r.changed)} รายการ${r.other ? ` · ข้าม ${fmt(r.other)} รายการที่เคยบันทึกเป็นสาขาอื่น` : ''}`;
-    $('#oText').value = ''; oRows = []; $('#lPage').value = r.page_id; renderLeads();
+    $('#oText').value = ''; oRows = []; $('#oBranch').value = r.page_id; caseDay = ''; loadCases();
   } catch (err) { $('#oMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; $('#oGo').disabled = false; }
 };
 $('#lMonth').onchange = $('#lPage').onchange = () => renderLeads();
@@ -1074,7 +1090,7 @@ function renderAll() {
   $('#logout').onclick = () => { store.del(PIN_KEY); store.del(CACHE_KEY); location.reload(); };
   const HELLO = {content: 'บันทึกคอนเทนต์ที่ลงเพจทุกครั้ง แล้วติ๊ก "เลือกยิงแอด" ถ้าอยากให้ทีมแอดยิง', ads: 'เริ่มจากคอนเทนต์ที่ "เลือกยิงแล้ว" ใส่ Ad ID หลังยิงเพื่อให้ระบบนับผล', admin: 'ดูภาพรวมทั้งฝ่ายได้ที่ "ภาพรวมรายเดือน"', exec: 'ดูยอดจอง ค่าแอด และต้นทุนต่อจองของแต่ละสาขา'};
   $('#hello').hidden = false; $('#hello').innerHTML = `<b>สวัสดี ${esc(D.me.name)}</b> <span>${esc(HELLO[D.me.team] || '')}</span>`;
-  renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); route();
+  renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); renderOrders(); route();
 }
 if (!window.CAD_API_URL) warn('ยังไม่ได้ตั้งค่า URL ของระบบหลังบ้านใน config.js (ดู README)');
 if (!store.get(PIN_KEY)) showGate();
