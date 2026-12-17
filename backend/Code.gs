@@ -81,7 +81,9 @@ const SH = {
   IGQueue:   ['id', 'batch', 'at', 'page_id', 'ig_id', 'kind', 'media', 'caption', 'code', 'by', 'status',
               'container', 'ig_media', 'permalink', 'error', 'tries', 'updated_at'],
   // ลูกค้าจากศูนย์ข้อมูลลูกค้า (Business Suite) ไม่เก็บชื่อ/เบอร์ key = รหัสที่เบราว์เซอร์สร้างจากชื่อ+เวลา
-  Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at']
+  Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at', 'name'],
+  // คำสั่งซื้อจากหน้า "คำสั่งซื้อ" ใน Business Suite (คัดลอกมาวาง) amount = จำนวนคนที่จอง (1 บาท = 1 คน)
+  Orders:    ['order_id', 'page_id', 'name', 'created', 'month', 'status', 'amount', 'updated_at']
 };
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -428,6 +430,7 @@ function importLeads(o) {
     let s = ss_().getSheetByName('Leads');
     if (!s) { s = ss_().insertSheet('Leads'); s.getRange(1, 1, 1, SH.Leads.length).setValues([SH.Leads]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:J').setNumberFormat('@'); }
     const h = SH.Leads, n = s.getLastRow() - 1;
+    s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold');
     const all = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
     const idx = {}; all.forEach(function (r, i) { idx[str_(r[0])] = i; });
     const now = now_(); let added = 0, changed = 0;
@@ -436,7 +439,7 @@ function importLeads(o) {
       if (!key || !/^\d{4}-\d{2}-\d{2}/.test(created)) return;
       const row = toRow_('Leads', { key: key, page_id: pid, created: created, month: created.slice(0, 7), source: str_(r.source, 40),
         channel: str_(r.channel, 40), stage: str_(r.stage, 60), conv: r.conv ? 1 : 0, owner: str_(r.owner, 60) || 'Unassigned',
-        ad_id: str_(r.ad_id, 30).replace(/\D/g, ''), updated_at: now });
+        ad_id: str_(r.ad_id, 30).replace(/\D/g, ''), updated_at: now, name: str_(r.name, 120) });
       if (idx[key] === undefined) { idx[key] = all.length; all.push(row); added++; }
       else { const old = all[idx[key]]; if ([4, 6, 7, 8].some(function (j) { return String(old[j]) !== String(row[j]); })) changed++; all[idx[key]] = row; }
     });
@@ -444,6 +447,69 @@ function importLeads(o) {
     log_(CURRENT_.name, 'นำเข้าศูนย์ข้อมูลลูกค้า', { page_id: pid, added: added, changed: changed });
     return { page_id: pid, how: how, added: added, changed: changed, total: rows.length };
   } finally { lock.releaseLock(); }
+}
+
+/** รับรายการคำสั่งซื้อที่คัดลอกจาก Business Suite (เบราว์เซอร์แปลงแล้ว) บันทึกไม่ซ้ำตามเลขคำสั่งซื้อ */
+function importOrders(o) {
+  o = o || {}; const rows = o.rows || [], pid = mainPage_(o.page_id);
+  if (!pid || !pages_().some(function (p) { return p.page_id === pid; })) throw new Error('กรุณาเลือกสาขาของคำสั่งซื้อ');
+  if (!Array.isArray(rows) || !rows.length) throw new Error('ไม่พบคำสั่งซื้อในข้อความที่วาง');
+  if (rows.length > 20000) throw new Error('ข้อมูลเยอะเกิน 20,000 รายการ');
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    let s = ss_().getSheetByName('Orders');
+    if (!s) { s = ss_().insertSheet('Orders'); s.getRange('A:H').setNumberFormat('@'); s.setFrozenRows(1); }
+    const h = SH.Orders; s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold');
+    const n = s.getLastRow() - 1, all = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
+    const idx = {}; all.forEach(function (r, i) { idx[str_(r[0])] = i; });
+    const now = now_(); let added = 0, changed = 0, other = 0;
+    rows.forEach(function (r) {
+      const id = str_(r.id, 30).replace(/\D/g, ''), created = str_(r.created, 16);
+      if (!id || !/^\d{4}-\d{2}-\d{2}/.test(created)) return;
+      const row = toRow_('Orders', { order_id: id, page_id: pid, name: str_(r.name, 120), created: created, month: created.slice(0, 7),
+        status: str_(r.status, 40), amount: num_(r.amount), updated_at: now });
+      if (idx[id] === undefined) { idx[id] = all.length; all.push(row); added++; }
+      else {
+        const old = all[idx[id]];
+        if (str_(old[1]) !== pid) { other++; return; }   // เลขนี้อยู่สาขาอื่นแล้ว (วางผิดสาขา) ไม่ทับ
+        if (String(old[5]) !== String(row[5]) || String(old[6]) !== String(row[6])) changed++;
+        all[idx[id]] = row;
+      }
+    });
+    if (all.length) s.getRange(2, 1, all.length, h.length).setNumberFormat('@').setValues(all);
+    log_(CURRENT_.name, 'นำเข้าคำสั่งซื้อ', { page_id: pid, added: added, changed: changed });
+    return { page_id: pid, added: added, changed: changed, other: other, total: rows.length };
+  } finally { lock.releaseLock(); }
+}
+/** จับคู่คำสั่งซื้อกับลูกค้าในศูนย์ข้อมูลลูกค้า ด้วยชื่อ (สาขาเดียวกัน) ของเดือนที่เลือก */
+function leadCases(o) {
+  o = o || {}; const m = str_(o.month, 7), pg = mainPage_(o.page_id);
+  if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('เดือนไม่ถูกต้อง');
+  const norm = function (x) { return str_(x, 120).toLowerCase().replace(/\s+/g, ' '); };
+  const os = ss_().getSheetByName('Orders') ? rows_('Orders') : [];
+  const allLeads = ss_().getSheetByName('Leads') ? rows_('Leads') : [];
+  const leads = allLeads.filter(function (l) { return (!pg || str_(l.page_id) === pg) && str_(l.name); });
+  const byName = {};
+  leads.forEach(function (l) { const k = str_(l.page_id) + '|' + norm(l.name); (byName[k] = byName[k] || []).push(l); });
+  const used = {}, orders = [];
+  os.filter(function (x) { return str_(x.month) === m && (!pg || str_(x.page_id) === pg); }).forEach(function (x) {
+    const cands = byName[str_(x.page_id) + '|' + norm(x.name)] || [], at = str_(x.created);
+    // ลูกค้าที่ทักมาก่อนสร้างคำสั่งซื้อ และใกล้ที่สุด
+    let best = null;
+    cands.forEach(function (l) { const c = str_(l.created); if (c <= at + ':59' && (!best || c > str_(best.created))) best = l; });
+    if (!best && cands.length) best = cands[0];
+    if (best) used[str_(best.key)] = 1;
+    orders.push({ id: str_(x.order_id), page_id: str_(x.page_id), name: str_(x.name), at: at, status: str_(x.status), amount: num_(x.amount),
+      owner: best ? str_(best.owner) : '', src: best ? leadSrc_(best.source) : '', lead_at: best ? str_(best.created) : '', stage: best ? str_(best.stage) : '' });
+  });
+  const noOrder = leads.filter(function (l) {
+    const conv = String(l.conv) === '1' || String(l.conv).toUpperCase() === 'TRUE';
+    return conv && str_(l.month) === m && !used[str_(l.key)];
+  }).map(function (l) { return { page_id: str_(l.page_id), name: str_(l.name), at: str_(l.created), owner: str_(l.owner), src: leadSrc_(l.source) }; });
+  const info = {};
+  os.forEach(function (x) { const p = str_(x.page_id), i = info[p] || (info[p] = { n: 0, last: '' }); i.n++; if (str_(x.created) > i.last) i.last = str_(x.created); });
+  const named = {}; allLeads.forEach(function (l) { if (str_(l.name)) named[str_(l.page_id)] = 1; });
+  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named) };
 }
 
 // ---------------- ดึงผลแอดจาก Meta (ทาง B) ----------------
@@ -1355,6 +1421,8 @@ const API_ = {
   saveManualStat: { teams: ['ads'], fn: saveManualStat },
   importStats:    { teams: ['ads'], fn: importStats },
   importLeads:    { teams: null, fn: importLeads },
+  importOrders:   { teams: null, fn: importOrders },
+  leadCases:      { teams: null, fn: leadCases },
   syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
   importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } },
   adReport:       { teams: null, fn: function (f, t, posted) { return adReport(f, t, !!posted); } },

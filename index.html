@@ -238,9 +238,22 @@
     <div class="scroll"><table class="stack" id="lBrTbl"></table></div>
     <p class="mute" style="font-size:13px;margin:8px 0 0">"จองแล้ว" นับจากลูกค้าที่แอดมินเปลี่ยนระยะเป็น "สร้างคอนเวอร์ชั่นแล้ว" ส่วนยอดจองในหน้าภาพรวมนับจากคำสั่งซื้อ 1 บาท ถ้าตัวเลขสองที่ต่างกันมาก แปลว่าแอดมินยังเปลี่ยนระยะไม่ครบ</p>
   </div>
+  <div class="card panel">
+    <h2 id="oTitle">ยอดจองรายคน (จากคำสั่งซื้อ)</h2>
+    <p class="mute" style="font-size:13px;margin:0 0 10px">จับคู่ชื่อลูกค้าในคำสั่งซื้อกับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแล มาจากแอดหรือทักมาเอง และจองกี่คน (นับเฉพาะคำสั่งซื้อที่ "ชำระเงินแล้ว")</p>
+    <div id="oBox"><div class="empty">กำลังโหลด…</div></div>
+  </div>
+  <div class="card" style="display:grid;gap:14px">
+    <h3 style="margin:0">วางรายการคำสั่งซื้อ</h3>
+    <p class="mute" style="margin:0">Business Suite › เครื่องมือทั้งหมด › คำสั่งซื้อ › เลือกช่วงวันที่ แล้วเลื่อนลงให้รายการโหลดครบ › กด Cmd+A (Windows: Ctrl+A) แล้ว Cmd+C › มาวางในช่องนี้ ทีละสาขา วางซ้ำได้ ระบบไม่นับซ้ำ (ใช้เลขคำสั่งซื้อ)</p>
+    <textarea id="oText" rows="5" placeholder="วางข้อความจากหน้าคำสั่งซื้อที่นี่"></textarea>
+    <label style="max-width:320px">สาขาของคำสั่งซื้อนี้<select id="oPage"><option value="">เลือกสาขา</option></select></label>
+    <div class="acts"><button class="pri" id="oGo" disabled>บันทึกคำสั่งซื้อ</button></div>
+    <span class="mute" id="oMsg" role="status"></span>
+  </div>
   <div class="card" style="display:grid;gap:14px">
     <h3 style="margin:0">อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้า</h3>
-    <p class="mute" style="margin:0">Business Suite › ศูนย์ข้อมูลลูกค้า › ปุ่มดาวน์โหลด (ลูกศรลง) ได้ไฟล์ .csv แล้วลากมาวางที่นี่ ทีละสาขา อัปโหลดซ้ำได้ ระบบอัปเดตแถวเดิมให้ ชื่อและเบอร์ลูกค้าไม่ถูกส่งออกจากเครื่องนี้</p>
+    <p class="mute" style="margin:0">Business Suite › ศูนย์ข้อมูลลูกค้า › ปุ่มดาวน์โหลด (ลูกศรลง) ได้ไฟล์ .csv แล้วลากมาวางที่นี่ ทีละสาขา อัปโหลดซ้ำได้ ระบบอัปเดตแถวเดิมให้ เก็บชื่อลูกค้าไว้จับคู่กับคำสั่งซื้อ ไม่ส่งเบอร์โทรและอีเมลออกจากเครื่องนี้</p>
     <label class="drop" id="lDrop">
       <input type="file" id="lFile" accept=".csv,text/csv">
       <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
