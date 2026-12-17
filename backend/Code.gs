@@ -895,7 +895,7 @@ function publishContent(o) {
       out.push(toRow_('Contents', row)); r.code = code; r.content = contentOut_(row);
     });
     if (out.length) s.getRange(s.getLastRow() + 1, 1, out.length, SH.Contents.length).setValues(out);
-    if (out.length && at) {
+    if (out.length) {
       try {
         const mine = {}; results.forEach(function (r) { if (r.code) mine[r.code] = r; });
         const rows = rows_('Contents').filter(function (x) { return mine[x.code]; });
