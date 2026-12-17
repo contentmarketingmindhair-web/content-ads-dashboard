@@ -318,6 +318,27 @@ function putFile(url, file, onPct) {
     x.send(file);
   });
 }
+/* สรุปผลโพสต์หลายเพจ: เพจที่ไม่สำเร็จขึ้นก่อน (จัดกลุ่มตามสาเหตุ) แล้วเพจที่สำเร็จเป็นป้ายสั้นๆ บรรทัดเดียว */
+const errText = e => /#200\)|permission to post/i.test(e) ? 'เพจนี้ยังไม่ได้ให้สิทธิ์ระบบโพสต์ (เจ้าของเพจต้องเพิ่มสิทธิ์ "เนื้อหา" ให้ระบบ)' : e;
+function showPublishResult(res) {
+  const ok = res.filter(r => r.ok), bad = res.filter(r => !r.ok), why = {};
+  bad.forEach(r => (why[errText(r.error || 'ไม่ทราบสาเหตุ')] ||= []).push(r.page_id));
+  let h = '';
+  if (bad.length) {
+    h += `<div class="rbad"><b>✗ ไม่สำเร็จ ${bad.length} เพจ</b>` + Object.entries(why).map(([e, ids]) =>
+      `<p><span class="rnames">${ids.map(id => esc(pname(id))).join(', ')}</span><span class="rwhy">${esc(e)}</span></p>`).join('') +
+      `<button type="button" id="cRetry">เลือกเฉพาะเพจที่ไม่สำเร็จ เพื่อลองใหม่</button></div>`;
+  }
+  if (ok.length) h += `<div class="rok"><b>✓ สำเร็จ ${ok.length} เพจ</b><div class="rchips">${ok.map(r => `<span>${esc(pname(r.page_id))} <code>${esc(r.code)}</code></span>`).join('')}</div></div>`;
+  $('#cRes').innerHTML = h; $('#cRes').hidden = false;
+  const rb = $('#cRetry');
+  if (rb) rb.onclick = () => {
+    const ids = new Set(bad.map(r => r.page_id));
+    $('#fPages').querySelectorAll('input[type=checkbox]').forEach(i => { i.checked = ids.has(i.value); });
+    syncAll(); $('#fPages').scrollIntoView({behavior: 'smooth', block: 'center'});
+  };
+  $('#cRes').scrollIntoView({behavior: 'smooth', block: 'start'});
+}
 let busy = false;
 async function publishNew() {
   const files = [...$('#fFiles').files], pages = [...$('#fPages').querySelectorAll('input:checked')].map(i => i.value);
@@ -348,8 +369,7 @@ async function publishNew() {
     product: $('#fProduct').value.trim(), note: $('#fNote').value.trim(), at});
   for (const r of res) if (r.ok && r.content) D.contents.push(r.content);
   const okN = res.filter(r => r.ok).length, bad = res.filter(r => !r.ok);
-  $('#cRes').innerHTML = res.map(r => `<li class="${r.ok ? '' : 'bad'}">${r.ok ? '✓' : '✗'} ${esc(pname(r.page_id))} ${r.ok ? '<span class="code">' + esc(r.code) + '</span>' : '· ' + esc(r.error)}</li>`).join('');
-  $('#cRes').hidden = false;
+  showPublishResult(res);
   const verb = at ? 'ตั้งเวลาโพสต์' : 'โพสต์';
   const msg = bad.length ? `${verb}สำเร็จ ${okN} เพจ ไม่สำเร็จ ${bad.length} เพจ` : `${verb}ลง ${okN} เพจแล้ว`;
   $('#cMsg').textContent = msg; toast(msg); renderAll();

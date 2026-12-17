@@ -208,7 +208,6 @@ label.chk.all{font-weight:600}
 .whenrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
 .whenrow input[type=datetime-local]{width:auto;flex:1 1 200px}
 .pres{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:14px}
-.pres li.bad{color:light-dark(#b3261e,#ff8a80)}
 
 .cmore{grid-column:1/-1;font-size:14px}.cmore summary{cursor:pointer;color:var(--mute)}.cmore .crow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.cmore .crow .cact{margin-inline-start:auto;display:flex;gap:6px}
 
@@ -226,3 +225,17 @@ label.chk.all{font-weight:600}
 .drop.has svg,.drop.has small{display:none}
 .fprev .rm{position:absolute;top:4px;right:4px;width:24px;height:24px;min-height:0;padding:0;border-radius:50%;border:0;background:rgb(0 0 0/.6);color:#fff;font-size:16px;line-height:24px}
 .fprev .rm:hover{background:rgb(0 0 0/.85)}
+
+/* สรุปผลโพสต์หลายเพจ */
+.pres{display:grid;gap:10px;margin-top:4px}
+.pres b{font-weight:600}
+.rbad{display:grid;gap:6px;padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,light-dark(#b3261e,#ff8a80) 45%,var(--line));background:color-mix(in srgb,light-dark(#b3261e,#ff8a80) 9%,var(--card));color:light-dark(#b3261e,#ff8a80)}
+.rbad p{margin:0;display:grid;gap:2px}
+.rnames{color:var(--ink);font-weight:600}
+.rwhy{font-size:13px}
+.rbad button{justify-self:start;margin-top:4px}
+.rok{display:grid;gap:6px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--soft)}
+.rok b{color:light-dark(#1b7f3a,#6fdc8c)}
+.rchips{display:flex;flex-wrap:wrap;gap:6px}
+.rchips span{padding:3px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:13px}
+.rchips code{color:var(--brn);font-size:12px}
