@@ -971,9 +971,14 @@ function igToken_() {
 function igMediaUrl_(fileId) {
   let f = DriveApp.getFileById(fileId);
   const mime = f.getMimeType();
-  if (/^image\//.test(mime) && mime !== 'image/jpeg') {
-    const jpg = f.getBlob().getAs('image/jpeg').setName(f.getName().replace(/\.[^.]+$/, '') + '.jpg');
-    f = uploadFolder_().createFile(jpg);
+  // รูปที่ไม่ใช่ JPG หรือใหญ่เกิน 8 MB: ใช้ภาพย่อของ Drive (กว้าง 1440) แล้วแปลงเป็น JPG (แปลงจากไฟล์ใหญ่ตรงๆ Apps Script ทำไม่ได้)
+  if (/^image\//.test(mime) && (mime !== 'image/jpeg' || f.getSize() > 8 * 1024 * 1024)) {
+    const th = UrlFetchApp.fetch('https://drive.google.com/thumbnail?id=' + f.getId() + '&sz=w1440',
+      { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (th.getResponseCode() !== 200) throw new Error('แปลงรูปเป็น JPG ไม่สำเร็จ');
+    let bl = th.getBlob();
+    if (bl.getContentType() !== 'image/jpeg') bl = bl.getAs('image/jpeg');
+    f = uploadFolder_().createFile(bl.setName(f.getName().replace(/\.[^.]+$/, '') + '_ig.jpg'));
   }
   return { url: publicUrl_(f), video: /^video\//.test(mime) };
 }
