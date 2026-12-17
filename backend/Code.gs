@@ -17,7 +17,7 @@
 const APP = 'MINDHAIR Content & Ads';
 const GRAPH_VERSION = 'v26.0';
 // ทีม: admin = หัวหน้าฝ่ายการตลาด (ทำได้ทุกอย่าง), content, ads, exec = ผู้บริหาร (ดูอย่างเดียว)
-const TEAMS = ['admin', 'content', 'ads', 'exec'];
+const TEAMS = ['admin', 'content', 'ads', 'exec', 'booking'];
 const STATUSES = ['รอยิงแอด', 'เลือกยิงแล้ว', 'กำลังยิง', 'หยุดยิง', 'ไม่ยิง'];
 // เพจที่ใช้งาน (page_id จาก Facebook) + บัญชีโฆษณาของสาขา (แก้ในแท็บ Pages ได้ภายหลัง)
 const DEFAULT_PAGES = [
@@ -74,7 +74,7 @@ const SH = {
               'spend', 'msgs', 'bookings', 'source', 'updated_at'],
   Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
   Posts:     ['story_id', 'page_id', 'created', 'title', 'picture', 'url', 'status', 'updated_at', 'ihash'],
-  PIN:       ['name', 'team', 'pin'],
+  PIN:       ['name', 'team', 'pin', 'owner'],
   Log:       ['at', 'who', 'action', 'detail'],
   PubLog:    ['at', 'who', 'type', 'title', 'sched_at', 'pages', 'ok', 'fail', 'detail'],
   // คิวโพสต์อินสตาแกรม (อินสตาแกรมไม่มีระบบตั้งเวลาให้ ระบบโพสต์เองตามเวลา ช้าได้ไม่เกิน 15 นาที)
@@ -153,7 +153,9 @@ function pins_() {
   const c = cache.get('pins_v1');
   if (c) return JSON.parse(c);
   const m = {};
-  rows_('PIN').forEach(function (r) { const p = str_(r.pin); if (p) m[p] = { name: str_(r.name), team: str_(r.team) }; });
+  try { ensureHeaders_('PIN'); } catch (e) {}
+  // owner = ชื่อแอดมินตามช่อง "เจ้าของ" ในศูนย์ข้อมูลลูกค้า (ใช้กับทีม booking ถ้าว่างใช้ชื่อ)
+  rows_('PIN').forEach(function (r) { const p = str_(r.pin); if (p) m[p] = { name: str_(r.name), team: str_(r.team), owner: str_(r.owner) || str_(r.name) }; });
   cache.put('pins_v1', JSON.stringify(m), 300);
   return m;
 }
@@ -213,7 +215,27 @@ function matcher_(contents) {
   };
 }
 
+const BOOKING_API_ = ['me', 'bootstrap', 'leadCases'];
+const OTHERS_ = 'อื่นๆ';
+const normOwner_ = function (x) { return str_(x, 120).toLowerCase().replace(/\s+/g, ' '); };
+function isBooking_() { return !!(CURRENT_ && CURRENT_.team === 'booking'); }
+function isMine_(owner) { return isBooking_() && normOwner_(owner) === normOwner_(CURRENT_.owner); }
+const PAID_RE_ = /ชำระเงินแล้ว|จัดส่งแล้ว|ส่งแล้ว|paid|shipped|delivered|completed/i;
+/** ข้อมูลสำหรับแอดมินรับจอง: เห็นเฉพาะของตัวเอง ส่วนของคนอื่นรวมเป็น "อื่นๆ" (ใช้แค่ยอดรวมสาขา) */
+function bootstrapBooking_(fromMonth) {
+  const leads = leadsAgg_(fromMonth), agg = {};
+  leads.rows.forEach(function (r) {
+    const owner = isMine_(r.owner) ? r.owner : OTHERS_, k = r.month + '|' + r.page_id + '|' + owner + '|' + r.src;
+    const a = agg[k] || (agg[k] = { month: r.month, page_id: r.page_id, owner: owner, src: r.src, leads: 0, conv: 0 });
+    a.leads += r.leads; a.conv += r.conv;
+  });
+  const props = PropertiesService.getScriptProperties();
+  return { me: CURRENT_, pages: pages_(), contents: [], stats: [], audiences: [], statuses: STATUSES,
+    leads: Object.keys(agg).map(function (k) { return agg[k]; }), leadsInfo: leads.info,
+    lastSync: props.getProperty('LAST_SYNC') || '', lastSyncNote: '' };
+}
 function bootstrap(fromMonth) {
+  if (isBooking_()) return bootstrapBooking_(str_(fromMonth) || '0000-00');
   const contents = rows_('Contents').map(contentOut_);
   const match = matcher_(contents);
   fromMonth = str_(fromMonth) || '0000-00';
@@ -515,6 +537,20 @@ function leadCases(o) {
   const info = {};
   os.forEach(function (x) { const p = str_(x.page_id), i = info[p] || (info[p] = { n: 0, last: '' }); i.n++; if (str_(x.created) > i.last) i.last = str_(x.created); });
   const named = {}; allLeads.forEach(function (l) { if (str_(l.name)) named[str_(l.page_id)] = 1; });
+  if (isBooking_()) {
+    // แอดมินรับจอง: รายชื่อเฉพาะของตัวเอง ของคนอื่นเหลือแค่ยอดจองรวมต่อสาขา คำสั่งซื้อที่หาแชตไม่เจอเหลือแค่จำนวน
+    const others = {}, lost = { n: 0, ppl: 0 };
+    orders.forEach(function (o) {
+      if (isMine_(o.owner)) return;
+      if (!PAID_RE_.test(o.status)) return;
+      if (!o.owner) { lost.n++; lost.ppl += o.amount; return; }
+      if (!o.conv) return;
+      const k = o.page_id + '|' + o.src; others[k] = (others[k] || 0) + o.amount;
+    });
+    return { orders: orders.filter(function (o) { return isMine_(o.owner); }), noOrder: noOrder.filter(function (l) { return isMine_(l.owner); }),
+      others: Object.keys(others).map(function (k) { const p = k.split('|'); return { page_id: p[0], src: p[1], ppl: others[k] }; }),
+      lost: lost, info: info, named: Object.keys(named), me: CURRENT_.owner };
+  }
   return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named) };
 }
 
@@ -1463,6 +1499,8 @@ function doPost(e) {
       if (!a) throw new Error('ไม่รู้จักคำสั่ง ' + req.action);
       CURRENT_ = auth_(req.pin);
       need_(CURRENT_, a.teams);
+      // แอดมินรับจอง (booking) ใช้ได้เฉพาะเมนูแอดมินรับจองและต้องแก้ไข
+      if (CURRENT_.team === 'booking' && BOOKING_API_.indexOf(req.action) < 0) throw new Error('ไม่มีสิทธิ์ทำรายการนี้');
       out = { ok: true, data: a.fn.apply(null, req.args || []) };
     }
   } catch (err) {
