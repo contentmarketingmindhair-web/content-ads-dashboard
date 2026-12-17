@@ -350,3 +350,8 @@ details.fix .btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .fix.lostbox{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px}
 .fix.lostbox b{flex:1 1 auto;font-size:15px}
 .fix.lostbox .how{flex:1 1 100%;margin:0}
+.splitchk{font-size:13px!important}
+.fprev.split figure{width:110px}
+.fprev.split img,.fprev.split video{width:110px;height:110px}
+.fprev select.fbr{font-size:12px;padding:2px 4px;min-height:28px;width:100%}
+.fprev figure.nobr select.fbr{border-color:#d33;color:#d33}
