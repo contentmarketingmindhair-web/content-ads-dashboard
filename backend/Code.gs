@@ -635,8 +635,16 @@ function backfill90() { syncMeta(90); }
 /** เรียกเองจากตัวแก้ไข: ดึงผลแอดตั้งแต่วันที่ 1 ของเดือนนี้ */
 function syncThisMonth() { syncMeta(+fmtDate_(new Date()).slice(8, 10)); }
 /** เรียกใช้ 1 ครั้ง: ตั้งให้ดึงผลแอดทุกคืนตอนตี 4 */
+/** ทุก 1 ชั่วโมง: ดึงโพสต์ใหม่ของทุกเพจ (ตั้งแต่เมื่อวาน) เข้าหน้าบันทึกคอนเทนต์
+ *  โพสต์ที่ตั้งเวลาจาก Meta Business Suite ดึงล่วงหน้าไม่ได้ (Facebook ไม่ส่งให้) จึงดึงทันทีที่โพสต์ขึ้นจริงแทน */
+function hourlyPosts() {
+  const h = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H'));
+  if (h === 4) return; // รอบตี 4 ดึงอยู่แล้วใน nightlySync
+  importPosts(fmtDate_(new Date(Date.now() - 86400000)));
+}
 function installNightlySync() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('hourlyPosts').timeBased().everyHours(1).create();
   ScriptApp.newTrigger('nightlySync').timeBased().atHour(4).everyDays(1).inTimezone('Asia/Bangkok').create();
   // ข้อมูลโพสต์ที่ยิงแอด (วันที่โพสต์ รูป) แยกรอบ เพราะรวมกันอาจเกินเวลา 6 นาทีของ Apps Script
   ScriptApp.newTrigger('refreshPosts').timeBased().atHour(6).everyDays(1).inTimezone('Asia/Bangkok').create();
