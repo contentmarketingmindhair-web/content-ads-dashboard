@@ -262,7 +262,7 @@ $('#cDlg').addEventListener('cancel', e => { if (busy) e.preventDefault(); });
 function renderPagePick() {
   const box = $('#fPages'), on = new Set([...box.querySelectorAll('input:checked')].map(i => i.value));
   box.innerHTML = D.pages.map(p => `<label class="chk"><input type="checkbox" value="${esc(p.page_id)}"${on.has(p.page_id) ? ' checked' : ''}> ${esc(p.short)}${p.ig ? ' <small title="มีอินสตาแกรม">📷</small>' : ''}</label>`).join('');
-  syncAll();
+  syncSplit();
 }
 /* อินสตาแกรม: บอกว่าเพจที่ติ๊กจะลงไอจีบัญชีไหน */
 const igOf = id => (D.pages.find(p => p.page_id === id) || {}).ig || '';
@@ -293,11 +293,45 @@ document.querySelectorAll('[name=fWhen]').forEach(r => r.onchange = () => {
 /* ไฟล์ */
 /* ไฟล์ที่เลือกเก็บไว้ใน fList ลากวางหรือกดเลือกเพิ่มได้หลายรอบ และกด × เพื่อเอาออกทีละไฟล์ */
 const OK_FILE = f => /^image\/(jpeg|png|webp|gif)$/.test(f.type) || f.type.startsWith('video/');
-function setFiles(fs) {
-  fList = fs.filter(OK_FILE).slice(0, 10);
-  const dt = new DataTransfer(); fList.forEach(f => dt.items.add(f)); $('#fFiles').files = dt.files;
-  showFiles();
+/* แยกรูปตามสาขา: เดาสาขาจากชื่อไฟล์ (ชื่อย่อสาขาภาษาไทย หรือชื่ออังกฤษ) เลือกคำที่ยาวที่สุดที่เจอ แก้เองได้ทีละไฟล์ */
+const KW_EN = {'ท่าพระ': ['thapra', 'thaphra'], 'บางกะปิ': ['bangkapi'], 'ปิ่นเกล้า': ['pinklao'], 'อ่อนนุช': ['onnut'], 'รามอินทรา': ['ramintra', 'raminthra'],
+  'สมุทรปราการ': ['samutprakan', 'samutprakarn'], 'วงศ์สว่าง': ['wongsawang'], 'รังสิต': ['rangsit'], 'งามวงศ์วาน': ['ngamwongwan'], 'ชลบุรี': ['chonburi'],
+  'นครปฐม': ['nakhonpathom', 'nakornpathom'], 'สุวรรณภูมิ': ['suvarnabhumi', 'suvarnabhum']};
+const kwNorm = s => String(s || '').normalize('NFC').toLowerCase().replace(/[\s_\-.()[\]]+/g, '');
+function guessPage(name) {
+  const n = kwNorm(name.replace(/\.[a-z0-9]+$/i, '')); let best = '', len = 0;
+  for (const p of D.pages) for (const k of [p.short, ...(KW_EN[p.short] || [])].map(kwNorm)) if (k && k.length > len && n.includes(k)) { best = p.page_id; len = k.length; }
+  return best;
 }
+const fKey = f => f.name + '|' + f.size;
+let fPick = {};   // สาขาที่เลือกเองต่อไฟล์ (ทับค่าที่เดาจากชื่อไฟล์)
+const pidOf = f => fKey(f) in fPick ? fPick[fKey(f)] : guessPage(f.name);
+const isSplit = () => $('#fSplit').checked;
+function setFiles(fs) {
+  const before = fList.length;
+  fList = fs.filter(OK_FILE).slice(0, 40);
+  if (!fList.length) fPick = {};
+  // ลากมาหลายไฟล์ทีเดียว และทุกไฟล์มีชื่อสาขาคนละสาขา: เปิดแยกรูปตามสาขาให้เอง
+  if (!before && fList.length > 1 && !isSplit()) { const ids = fList.map(pidOf); if (ids.every(Boolean) && new Set(ids).size > 1) $('#fSplit').checked = true; }
+  const dt = new DataTransfer(); fList.forEach(f => dt.items.add(f)); $('#fFiles').files = dt.files;
+  showFiles(); syncSplit();
+}
+/* โหมดแยกรูป: เพจที่จะโพสต์ = สาขาของไฟล์ (ติ๊กให้อัตโนมัติ แก้ที่ตัวเลือกใต้รูปแทน) */
+function syncSplit() {
+  const on = isSplit(), h = $('#fSplitHint');
+  $('#fPrev').classList.toggle('split', on);
+  $('#fPages').querySelectorAll('input').forEach(i => { i.disabled = on; }); $('#fAll').disabled = on;
+  h.hidden = !on;
+  if (!on) { syncAll(); return; }
+  const by = {}; let miss = 0;
+  fList.forEach(f => { const id = pidOf(f); if (id) (by[id] = by[id] || []).push(f); else miss++; });
+  $('#fPages').querySelectorAll('input').forEach(i => { i.checked = !!by[i.value]; });
+  const list = D.pages.filter(p => by[p.page_id]).map(p => `${p.short} ${by[p.page_id].length} ไฟล์`);
+  h.textContent = !fList.length ? 'ตั้งชื่อไฟล์ให้มีชื่อสาขา เช่น โปรปีใหม่-บางกะปิ.jpg แล้วระบบจะจับคู่ให้' :
+    (list.length ? `จะโพสต์ลง ${list.length} เพจ: ${list.join(', ')}` : 'ยังไม่มีไฟล์ที่จับคู่สาขาได้') + (miss ? ` · มี ${miss} ไฟล์ที่หาชื่อสาขาไม่เจอ เลือกสาขาใต้รูปก่อนโพสต์` : '');
+  syncAll();
+}
+$('#fSplit').onchange = () => { showFiles(); syncSplit(); };
 $('#fFiles').onchange = () => {
   // ไฟล์ที่เลือกจากหน้าต่างเลือกไฟล์ ต่อท้ายไฟล์เดิม (ไม่ทับ)
   const add = [...$('#fFiles').files].filter(f => !fList.some(g => g.name === f.name && g.size === f.size));
@@ -315,7 +349,8 @@ drop.addEventListener('drop', e => {
 $('#cDlg').addEventListener('dragover', e => e.preventDefault());
 $('#cDlg').addEventListener('drop', e => e.preventDefault());
 function showFiles() {
-  const fs = fList;
+  const fs = fList, split = isSplit();
+  const opts = '<option value="">เลือกสาขา…</option>' + D.pages.map(p => `<option value="${esc(p.page_id)}">${esc(p.short)}</option>`).join('');
   $('#fDrop').classList.toggle('has', fs.length > 0);
   $('#fDropT').textContent = fs.length ? 'เลือกแล้ว ' + fs.length + ' ไฟล์ ลากมาเพิ่มได้อีก' : 'ลากไฟล์มาวางตรงนี้';
   $('#fPrev').innerHTML = '';
@@ -326,7 +361,15 @@ function showFiles() {
     const x = Object.assign(document.createElement('button'), {type: 'button', className: 'rm', title: 'เอาไฟล์นี้ออก', textContent: '×'});
     x.setAttribute('aria-label', 'เอา ' + f.name + ' ออก');
     x.onclick = () => setFiles(fList.filter((_, j) => j !== i));
-    fig.append(m, x, cap); $('#fPrev').append(fig);
+    fig.append(m, x, cap);
+    if (split) {
+      const sel = Object.assign(document.createElement('select'), {className: 'fbr', title: 'สาขาที่จะโพสต์รูปนี้'});
+      sel.setAttribute('aria-label', 'สาขาของ ' + f.name); sel.innerHTML = opts; sel.value = pidOf(f);
+      fig.classList.toggle('nobr', !sel.value);
+      sel.onchange = () => { fPick[fKey(f)] = sel.value; fig.classList.toggle('nobr', !sel.value); syncSplit(); };
+      fig.append(sel);
+    }
+    $('#fPrev').append(fig);
   });
   syncIg();
   const vids = fs.filter(f => f.type.startsWith('video/')).length;
@@ -376,7 +419,7 @@ function igChip(pid, st, link, err, tag = 'span') {
 }
 /* ล้างค่าฟอร์มโพสต์ทั้งหมด (ไฟล์ แคปชัน เพจ เวลา หัวข้อ) หลังโพสต์เสร็จ */
 function clearPublishForm() {
-  setFiles([]);
+  $('#fSplit').checked = false; setFiles([]);
   ['#fCaption', '#fTitle', '#fProduct', '#fNote', '#fAt'].forEach(k => { $(k).value = ''; });
   $('#fPages').querySelectorAll('input').forEach(i => { i.checked = false; }); syncAll();
   $('[name=fWhen][value=now]').checked = true; $('#fAt').hidden = true; $('#fIg').checked = false; syncIg();
@@ -442,13 +485,26 @@ function renderQueue(r) {
 $('#cQRe').onclick = loadQueue;
 let busy = false;
 async function publishNew() {
-  const files = [...$('#fFiles').files], pages = [...$('#fPages').querySelectorAll('input:checked')].map(i => i.value);
-  const vids = files.filter(f => f.type.startsWith('video/'));
+  const files = [...fList], split = isSplit();
   if (!files.length) throw new Error('กรุณาแนบไฟล์รูปหรือวิดีโอ');
-  if (vids.length && files.length > 1) throw new Error('วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป');
-  if (files.length > 10) throw new Error('รูปได้สูงสุด 10 รูป');
   if (files.some(f => f.size > 1024 ** 3)) throw new Error('ไฟล์ต้องไม่เกิน 1 GB');
-  if (!pages.length) throw new Error('กรุณาติ๊กเลือกเพจอย่างน้อย 1 เพจ');
+  let pages;
+  if (split) {
+    const miss = files.filter(f => !pidOf(f));
+    if (miss.length) throw new Error(`มี ${miss.length} ไฟล์ที่ยังไม่ได้เลือกสาขา: ${miss.map(f => f.name).join(', ')}`);
+    pages = [...new Set(files.map(pidOf))];
+    for (const id of pages) {
+      const g = files.filter(f => pidOf(f) === id), v = g.filter(f => f.type.startsWith('video/')).length;
+      if (v && g.length > 1) throw new Error(`${pname(id)}: วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป`);
+      if (g.length > 10) throw new Error(`${pname(id)}: รูปได้สูงสุด 10 รูปต่อเพจ`);
+    }
+  } else {
+    pages = [...$('#fPages').querySelectorAll('input:checked')].map(i => i.value);
+    const vids = files.filter(f => f.type.startsWith('video/'));
+    if (vids.length && files.length > 1) throw new Error('วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป');
+    if (files.length > 10) throw new Error('รูปได้สูงสุด 10 รูป (ถ้าเป็นรูปแยกสาขา ให้ติ๊ก "แยกรูปตามสาขา")');
+    if (!pages.length) throw new Error('กรุณาติ๊กเลือกเพจอย่างน้อย 1 เพจ');
+  }
   const caption = $('#fCaption').value.trim();
   let at = 0;
   if ($('[name=fWhen]:checked').value === 'later') {
@@ -463,12 +519,12 @@ async function publishNew() {
     const {upload_url} = await api('startUpload', {name: f.name, mime: f.type, size: f.size});
     let id = await putFile(upload_url, f, p => { $('#cMsg').textContent = `กำลังอัปโหลด ${tag}${Math.round(p * 100)}%`; });
     if (!id) id = (await api('finishUpload', upload_url, f.size)).id;
-    up.push({id, mime: f.type});
+    up.push(split ? {id, mime: f.type, page_id: pidOf(f)} : {id, mime: f.type});
   }
   const igN = $('#fIg').checked ? pages.filter(igOf).length : 0;
   $('#cMsg').textContent = `กำลังโพสต์ลง ${pages.length} เพจ${igN ? ` และไอจี ${igN} บัญชี` : ''}… (อาจใช้เวลา 1–4 นาที อย่าปิดหน้านี้)`;
   const res = await api('publishContent', {pages, files: up, type: $('#fType').value, caption, title: $('#fTitle').value.trim(),
-    product: $('#fProduct').value.trim(), note: $('#fNote').value.trim(), at, ig: $('#fIg').checked});
+    product: $('#fProduct').value.trim(), note: $('#fNote').value.trim(), at, ig: $('#fIg').checked, split});
   for (const r of res) if (r.ok && r.content) D.contents.push(r.content);
   const okN = res.filter(r => r.ok).length, bad = res.filter(r => !r.ok);
   showPublishResult(res);
@@ -477,6 +533,7 @@ async function publishNew() {
   $('#cMsg').textContent = msg; toast(msg); renderAll();
   // สำเร็จทุกเพจ: ล้างฟอร์มทั้งหมด / มีเพจไม่สำเร็จ: เก็บไฟล์กับแคปชันไว้ และติ๊กเฉพาะเพจที่ไม่สำเร็จ ให้กดโพสต์ซ้ำได้ทันที
   if (!bad.length) clearPublishForm();
+  else if (split) { const ids = new Set(bad.map(r => r.page_id)); setFiles(fList.filter(f => ids.has(pidOf(f)))); }
   else { const ids = new Set(bad.map(r => r.page_id)); $('#fPages').querySelectorAll('input').forEach(i => { i.checked = ids.has(i.value); }); syncAll(); }
   loadHist(); if (at) loadQueue();
 }

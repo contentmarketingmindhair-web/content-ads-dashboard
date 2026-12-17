@@ -888,7 +888,7 @@ function installNightlySync() {
 // ไฟล์อัปโหลดจากเบราว์เซอร์ตรงไป Google Drive (โฟลเดอร์ "WebMarketing – ไฟล์คอนเทนต์") แล้วหลังบ้านโพสต์ลงเพจที่ติ๊ก
 // ต้องใช้ token ที่มีสิทธิ์ pages_manage_posts และบัญชีระบบต้องได้สิทธิ์ "เนื้อหา" ของเพจ
 const SITE_ORIGIN = 'https://contentmarketingmindhair-web.github.io';
-const MAX_PHOTOS = 10;
+const MAX_PHOTOS = 10, MAX_SPLIT = 40;
 function uploadFolder_() {
   const p = PropertiesService.getScriptProperties(), id = p.getProperty('UPLOAD_FOLDER_ID');
   if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
@@ -974,35 +974,48 @@ function postOne_(pid, kind, media, message, at) {
  */
 function publishContent(o) {
   o = o || {};
-  const all = pages_(), pages = (o.pages || []).map(String).filter(function (id, i, a) { return a.indexOf(id) === i; });
+  const all = pages_();
+  // แยกรูปตามสาขา: ไฟล์แต่ละไฟล์ระบุ page_id ของตัวเอง แต่ละเพจได้เฉพาะรูปของตัวเอง (แคปชันและเวลาเดียวกัน)
+  const split = !!o.split;
+  const pages = (split ? (o.files || []).map(function (f) { return String(f.page_id || ''); }) : (o.pages || []).map(String))
+    .filter(function (id, i, a) { return id && a.indexOf(id) === i; });
   if (!pages.length) throw new Error('กรุณาติ๊กเลือกเพจอย่างน้อย 1 เพจ');
   pages.forEach(function (id) { if (!all.some(function (p) { return p.page_id === id; })) throw new Error('ไม่พบเพจ ' + id + ' ในระบบ'); });
   const folder = uploadFolder_().getId();
-  const files = (o.files || []).slice(0, MAX_PHOTOS).map(function (f) {
+  const files = (o.files || []).slice(0, split ? MAX_SPLIT : MAX_PHOTOS).map(function (f) {
     const file = DriveApp.getFileById(str_(f.id, 100));
     let inFolder = false; const it = file.getParents(); while (it.hasNext()) if (it.next().getId() === folder) inFolder = true;
     if (!inFolder) throw new Error('ไม่พบไฟล์ที่อัปโหลด');
     return file;
   });
   if (!files.length) throw new Error('กรุณาแนบไฟล์รูปหรือวิดีโอ');
-  const vids = files.filter(function (f) { return /^video\//.test(f.getMimeType()); }).length;
-  if (vids && files.length > 1) throw new Error('วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป');
-  let kind = str_(o.type, 30);
-  if (vids) kind = kind === 'รีล' ? 'รีล' : 'วิดีโอ'; else kind = files.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
+  // ไม่แปะค่าลงออบเจกต์ไฟล์ของ Drive ใช้อาร์เรย์คู่ขนานแทน
+  const filePid = (o.files || []).slice(0, split ? MAX_SPLIT : MAX_PHOTOS).map(function (f) { return split ? String(f.page_id || '') : ''; });
+  const idxOf = function (pid) { return files.map(function (_, i) { return i; }).filter(function (i) { return !split || filePid[i] === pid; }); };
+  const filesOf = function (pid) { return idxOf(pid).map(function (i) { return files[i]; }); };
+  const kindOf_ = function (fs) {
+    const vids = fs.filter(function (f) { return /^video\//.test(f.getMimeType()); }).length;
+    if (vids && fs.length > 1) throw new Error('วิดีโอโพสต์ได้ทีละ 1 ไฟล์ และห้ามปนกับรูป');
+    if (vids) return str_(o.type, 30) === 'รีล' ? 'รีล' : 'วิดีโอ';
+    return fs.length > 1 ? 'อัลบั้ม' : 'รูปภาพ';
+  };
+  const kinds = {}; pages.forEach(function (pid) { kinds[pid] = kindOf_(filesOf(pid)); });
+  const kind = kinds[pages[0]];
   const at = Math.floor(Number(o.at) || 0), nowS = Math.floor(Date.now() / 1000);
   if (at && (at < nowS + 11 * 60 || at > nowS + 29 * 86400)) throw new Error('ตั้งเวลาได้ตั้งแต่ 15 นาทีข้างหน้าถึง 29 วัน');
   const message = str_(o.caption, 5000);
   const title = str_(o.title, 300) || str_(message.split(/\n/).filter(function (l) { return l.trim(); })[0], 300) || '(ไม่มีข้อความ)';
-  let cacheUrl = '';
-  const media = files.map(function (f) {
-    let b = null;
-    return { blob: function () { return b || (b = f.getBlob()); }, url: function () { return cacheUrl || (cacheUrl = publicUrl_(f)); } };
+  const fileMedia = files.map(function (f) {
+    let b = null, u = '';
+    return { blob: function () { return b || (b = f.getBlob()); }, url: function () { return u || (u = publicUrl_(f)); } };
   });
+  const mediaOf = {};
+  pages.forEach(function (pid) { mediaOf[pid] = idxOf(pid).map(function (i) { return fileMedia[i]; }); });
   const date = fmtDate_(at ? new Date(at * 1000) : new Date()), who = CURRENT_ ? CURRENT_.name : 'AI';
   const batch = now_(), igPages = o.ig ? pages.filter(function (pid) { return igOf_(pid); }) : [];
   if (igPages.length && !PropertiesService.getScriptProperties().getProperty('IG_TOKEN')) throw new Error('ยังไม่ได้ตั้งค่า IG_TOKEN สำหรับโพสต์อินสตาแกรม');
   const results = pages.map(function (pid) {
-    try { return Object.assign({ page_id: pid, ok: true }, postOne_(pid, kind, media, message, at)); }
+    try { return Object.assign({ page_id: pid, ok: true }, postOne_(pid, kinds[pid], mediaOf[pid], message, at)); }
     catch (e) { return { page_id: pid, ok: false, error: String(e && e.message || e) }; }
   });
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
@@ -1014,7 +1027,7 @@ function publishContent(o) {
       if (!r.ok) return;
       const code = nextCode_(date, codes); codes.push(code);
       const row = {
-        code: code, created_at: now_(), date: date, page_id: r.page_id, type: kind, title: title, product: str_(o.product, 100),
+        code: code, created_at: now_(), date: date, page_id: r.page_id, type: kinds[r.page_id], title: title, product: str_(o.product, 100),
         url: r.post_id ? 'https://www.facebook.com/' + String(r.post_id).replace('_', '/posts/') : '', post_id: r.post_id, by: who, note: note,
         status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '', source: 'web', updated_at: now_(), updated_by: who, thumb: '', media_id: r.media_id
       };
@@ -1034,13 +1047,13 @@ function publishContent(o) {
       const qrows = igPages.map(function (pid) {
         const id = Utilities.getUuid().slice(0, 8), r = byPage[pid];
         r.ig = { id: id, status: 'รอโพสต์', account: igOf_(pid)[1] };
-        return toRow_('IGQueue', { id: id, batch: batch, at: at || 0, page_id: pid, ig_id: igOf_(pid)[0], kind: kind,
-          media: JSON.stringify(files.map(function (f) { return f.getId(); })), caption: message.slice(0, 2200), code: r.code || '', by: who,
+        return toRow_('IGQueue', { id: id, batch: batch, at: at || 0, page_id: pid, ig_id: igOf_(pid)[0], kind: kinds[pid],
+          media: JSON.stringify(filesOf(pid).map(function (f) { return f.getId(); })), caption: message.slice(0, 2200), code: r.code || '', by: who,
           status: 'รอโพสต์', tries: 0, updated_at: now_() });
       });
       q.getRange(q.getLastRow() + 1, 1, qrows.length, SH.IGQueue.length).setValues(qrows);
     }
-    log_(who, 'โพสต์จากเว็บ', { type: kind, at: at, pages: pages.length, ok: out.length, files: files.length, ig: igPages.length });
+    log_(who, 'โพสต์จากเว็บ', { type: kind, split: split, at: at, pages: pages.length, ok: out.length, files: files.length, ig: igPages.length });
     try {
       pubLogSheet_().appendRow(toRow_('PubLog', {
         at: batch, who: who, type: kind, title: title, sched_at: at ? Utilities.formatDate(new Date(at * 1000), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm") : '',

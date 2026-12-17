@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797527868">
+<link rel="stylesheet" href="style.css?v=1797528491">
 </head>
 <body>
 <header><div class="wrap">
@@ -111,9 +111,11 @@
       <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
       <b id="fDropT">ลากไฟล์มาวางตรงนี้</b>
       <span>หรือ <u>กดเพื่อเลือกไฟล์</u></span>
-      <small>รูปได้สูงสุด 10 รูป (หลายรูปจะเป็นอัลบั้ม) หรือวิดีโอ 1 ไฟล์ ไม่เกิน 1 GB</small>
+      <small>รูปได้สูงสุด 10 รูป (หลายรูปจะเป็นอัลบั้ม) หรือวิดีโอ 1 ไฟล์ ไม่เกิน 1 GB · แยกรูปตามสาขาได้สูงสุด 40 ไฟล์</small>
     </label>
     <div id="fPrev" class="fprev"></div>
+    <label class="chk splitchk"><input type="checkbox" id="fSplit"> แยกรูปตามสาขา: แคปชันและเวลาเดียวกัน แต่ละเพจได้รูปของตัวเอง (อ่านชื่อสาขาจากชื่อไฟล์)</label>
+    <small id="fSplitHint" class="mute ighint" hidden></small>
     <label class="fcap">ข้อความโพสต์ (แคปชัน)<textarea id="fCaption" rows="5" placeholder="ข้อความที่จะขึ้นในโพสต์"></textarea></label>
     <fieldset class="pick"><legend>โพสต์ลงเพจ</legend>
       <label class="chk all"><input type="checkbox" id="fAll"> เลือกทุกเพจ</label>
@@ -324,7 +326,7 @@
   <span class="err" id="bMsg" role="status"></span>
 </form></dialog>
 
-<script src="config.js?v=1797527868"></script>
-<script src="app.js?v=1797527868"></script>
+<script src="config.js?v=1797528491"></script>
+<script src="app.js?v=1797528491"></script>
 </body>
 </html>
