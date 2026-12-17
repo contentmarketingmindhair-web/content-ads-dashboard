@@ -6,20 +6,20 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797527179">
+<link rel="stylesheet" href="style.css?v=1797527868">
 </head>
 <body>
 <header><div class="wrap">
   <b class="brand"><span class="logo" aria-hidden="true">M</span>MINDHAIR <span>คอนเทนต์ &amp; ยิงแอด</span></b>
   <nav>
-    <a href="#dashboard" data-v="dashboard">ภาพรวมรายเดือน</a>
+    <a href="#dashboard" data-v="dashboard" data-teams="admin content ads exec">ภาพรวมรายเดือน</a>
     <a href="#content" data-v="content" data-teams="admin content">บันทึกคอนเทนต์</a>
     <a href="#ads" data-v="ads" data-teams="admin ads content">ทีมยิงแอด</a>
-    <a href="#report" data-v="report">ผลแอดรายคอนเทนต์</a>
-    <a href="#fresh" data-v="fresh">คอนเทนต์ใหม่</a>
+    <a href="#report" data-v="report" data-teams="admin content ads exec">ผลแอดรายคอนเทนต์</a>
+    <a href="#fresh" data-v="fresh" data-teams="admin content ads exec">คอนเทนต์ใหม่</a>
     <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
     <a href="#leads" data-v="leads">แอดมินรับจอง</a>
-    <a href="#orders" data-v="orders">คำสั่งซื้อ</a>
+    <a href="#orders" data-v="orders" data-teams="admin content ads exec">คำสั่งซื้อ</a>
     <a href="#fix" data-v="fix">ต้องแก้ไข</a>
   </nav>
   <span id="who"></span>
@@ -240,7 +240,7 @@
     <div class="scroll"><table class="stack" id="lBrTbl"></table></div>
     <p class="mute" style="font-size:13px;margin:8px 0 0">"จองแล้ว" นับเมื่อครบ 2 ข้อ: แชตลูกค้าอยู่ระยะ "สร้างคอนเวอร์ชั่นแล้ว" และมีคำสั่งซื้อที่ "ชำระเงินแล้ว" หรือ "จัดส่งแล้ว" นับคนตามยอดคำสั่งซื้อ (฿2 = 2 คน) สาขาที่ยังไม่ได้วางคำสั่งซื้อในเมนู "คำสั่งซื้อ" จะนับจากระยะแชตอย่างเดียวไปก่อน</p>
   </div>
-  <div class="card" style="display:grid;gap:14px">
+  <div class="card" id="lUpCard" style="display:grid;gap:14px">
     <h3 style="margin:0">อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้า</h3>
     <p class="mute" style="margin:0">Business Suite › ศูนย์ข้อมูลลูกค้า › ปุ่มดาวน์โหลด (ลูกศรลง) ได้ไฟล์ .csv แล้วลากมาวางที่นี่ ทีละสาขา อัปโหลดซ้ำได้ ระบบอัปเดตแถวเดิมให้ เก็บชื่อลูกค้าไว้จับคู่กับคำสั่งซื้อ ไม่ส่งเบอร์โทรและอีเมลออกจากเครื่องนี้</p>
     <label class="drop" id="lDrop">
@@ -281,7 +281,7 @@
   <div class="bar card tools">
     <label style="flex:1 1 160px">เดือน<select id="fxMonth"></select></label>
     <label style="flex:1 1 160px">สาขา<select id="fxBranch"><option value="">ทุกสาขา</option></select></label>
-    <label style="flex:1 1 160px">แอดมิน<select id="fxAdmin"><option value="">ทุกคน</option></select></label>
+    <label style="flex:1 1 160px" id="fxAdminL">แอดมิน<select id="fxAdmin"><option value="">ทุกคน</option></select></label>
   </div>
   <div class="card panel">
     <h2 id="fxTitle">ต้องแก้ไข</h2>
@@ -324,7 +324,7 @@
   <span class="err" id="bMsg" role="status"></span>
 </form></dialog>
 
-<script src="config.js?v=1797527179"></script>
-<script src="app.js?v=1797527179"></script>
+<script src="config.js?v=1797527868"></script>
+<script src="app.js?v=1797527868"></script>
 </body>
 </html>
