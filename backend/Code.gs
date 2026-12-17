@@ -798,6 +798,33 @@ function publishContent(o) {
   } finally { lock.releaseLock(); }
   return results;
 }
+/** คิวโพสต์ที่ตั้งเวลาไว้ ดึงสดจาก Facebook ทุกเพจ (รวมที่ตั้งจาก Business Suite ด้วย ถ้า Facebook ให้ดู) */
+function scheduledPosts() {
+  const pages = pages_(), tok = {};
+  tokens_().forEach(function (t) {
+    try { graph_('me/accounts', { fields: 'id,access_token', limit: 100 }, t).forEach(function (a) { if (!tok[a.id]) tok[a.id] = a.access_token; }); } catch (e) {}
+  });
+  const list = pages.filter(function (p) { return tok[p.page_id]; });
+  const reqs = list.map(function (p) {
+    return { url: 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + p.page_id + '/scheduled_posts?fields=id,message,scheduled_publish_time,created_time&limit=100',
+      headers: { Authorization: 'Bearer ' + tok[p.page_id] }, muteHttpExceptions: true };
+  });
+  const byPost = {};
+  rows_('Contents').forEach(function (c) { if (c.post_id) byPost[str_(c.post_id)] = c; });
+  const out = [], errors = [];
+  UrlFetchApp.fetchAll(reqs).forEach(function (res, i) {
+    const pid = list[i].page_id; let body = {};
+    try { body = JSON.parse(res.getContentText() || '{}'); } catch (e) {}
+    if (body.error) { errors.push({ page_id: pid, error: str_(body.error.message, 200) }); return; }
+    (body.data || []).forEach(function (x) {
+      const c = byPost[str_(x.id)];
+      out.push({ page_id: pid, id: str_(x.id), message: str_(x.message, 400), at: num_(x.scheduled_publish_time), code: c ? str_(c.code) : '', by: c ? str_(c.by) : '' });
+    });
+  });
+  pages.forEach(function (p) { if (!tok[p.page_id]) errors.push({ page_id: p.page_id, error: 'ระบบไม่มีสิทธิ์ดูเพจนี้' }); });
+  out.sort(function (a, b) { return a.at - b.at; });
+  return { items: out, errors: errors, checked: list.length, at: now_() };
+}
 /** ประวัติการโพสต์จากเว็บ (แท็บ PubLog) */
 function pubLogSheet_() {
   let s = ss_().getSheetByName('PubLog');
@@ -1042,6 +1069,7 @@ const API_ = {
   finishUpload:   { teams: ['content'], fn: finishUpload },
   publishContent: { teams: ['content'], fn: publishContent },
   publishLog:     { teams: null, fn: publishLog },
+  scheduledPosts: { teams: null, fn: scheduledPosts },
   updateAd:       { teams: ['content', 'ads'], fn: function (code, patch) {
                       // ทีมคอนเทนต์ติ๊กเลือก/ใส่บรีฟได้ แต่แก้ Ad ID/สถานะไม่ได้
                       if (CURRENT_.team === 'content') { patch = { pick: patch.pick, brief: patch.brief }; if (patch.pick === undefined) delete patch.pick; if (patch.brief === undefined) delete patch.brief; }

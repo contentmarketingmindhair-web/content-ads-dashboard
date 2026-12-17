@@ -296,3 +296,9 @@ button.link{background:none;border:0;padding:4px 6px;min-height:0;color:var(--ac
   #cDlg.wide .fprev figure,#cDlg.wide .fprev img,#cDlg.wide .fprev video{width:72px}
   #cDlg.wide .fprev img,#cDlg.wide .fprev video{height:72px}
 }
+.hitem.q{border-inline-start-color:#6b7cff}
+.hbadge.q{background:color-mix(in srgb,#6b7cff 18%,transparent);color:light-dark(#3443c9,#a9b3ff)}
+.hist h4 small{font-weight:400;font-size:12px}
+.qnote{font-size:12px!important}
+#cQueue{display:grid;gap:8px}
+#cQueue p{margin:0;font-size:14px}

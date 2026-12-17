@@ -233,7 +233,7 @@ function setMode(m) {
   $('#cForm').classList.toggle('newmode', m === 'new' && !editCode);
   const wide = m === 'new' && !editCode;
   $('#cDlg').classList.toggle('wide', wide); $('#cSide').hidden = !wide;
-  if (wide && $('#cDlg').open) loadHist();
+  if (wide && $('#cDlg').open) { loadHist(); loadQueue(); }
   document.querySelectorAll('[data-fm]').forEach(b => { const on = b.dataset.fm === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#cSave').textContent = editCode ? 'บันทึกการแก้ไข' : (m === 'new' ? 'อัปโหลดและโพสต์' : 'บันทึกคอนเทนต์');
 }
@@ -247,7 +247,7 @@ function resetForm() {
   setFiles([]); $('#fAt').hidden = true; $('#cRes').hidden = true; $('#cRes').innerHTML = '';
   syncAll(); setMode(fMode);
 }
-$('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); if (fMode === 'new') loadHist(); (fMode === 'new' ? $('#fFiles') : $('#fTitle')).focus(); };
+$('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); if (fMode === 'new') { loadHist(); loadQueue(); } (fMode === 'new' ? $('#fFiles') : $('#fTitle')).focus(); };
 $('#cCancel').onclick = () => { if (!busy) $('#cDlg').close(); };
 $('#cDlg').addEventListener('cancel', e => { if (busy) e.preventDefault(); });
 
@@ -370,6 +370,30 @@ function renderHist(rows) {
   }).join('');
 }
 $('#cHistRe').onclick = loadHist;
+/* คิวโพสต์ตั้งเวลา: ดึงสดจาก Facebook ทุกเพจ รวมโพสต์ข้อความเดียวกันเวลาเดียวกันเป็นการ์ดเดียว */
+let qSeq = 0;
+const unixLabel = s => new Date(s * 1000).toLocaleString('th-TH', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok'}) + ' น.';
+async function loadQueue() {
+  const my = ++qSeq, box = $('#cQueue');
+  box.innerHTML = '<p class="mute">กำลังเช็กกับ Facebook…</p>';
+  try { const r = await api('scheduledPosts'); if (my === qSeq) renderQueue(r); }
+  catch (e) { if (my === qSeq) box.innerHTML = `<p class="err">โหลดคิวไม่ได้: ${esc(e.message)}</p>`; }
+}
+function renderQueue(r) {
+  const g = new Map();
+  r.items.forEach(x => { const k = x.at + '|' + x.message; if (!g.has(k)) g.set(k, {at: x.at, message: x.message, by: x.by, list: []}); g.get(k).list.push(x); });
+  let h = '';
+  if (!g.size) h = '<p class="mute">ไม่มีโพสต์ที่รอตามเวลา</p>';
+  h += [...g.values()].map(q => `<article class="hitem q">
+    <div class="hhead"><b class="clamp2">${esc((q.message.split('\n').find(l => l.trim()) || '(ไม่มีข้อความ)'))}</b><span class="hbadge q">${q.list.length} เพจ</span></div>
+    <div class="hmeta">⏰ ${esc(unixLabel(q.at))}${q.by ? ' · ' + esc(q.by) : ''}</div>
+    <div class="hchips">${q.list.map(x => `<span class="ok">${esc(pname(x.page_id))}${x.code ? ` <code>${esc(x.code)}</code>` : ''}</span>`).join('')}</div>
+  </article>`).join('');
+  if (r.errors.length) h += `<p class="hwhy">เช็กไม่ได้ ${r.errors.length} เพจ: ${r.errors.map(e => esc(pname(e.page_id))).join(', ')}</p>`;
+  h += `<p class="mute qnote">เช็กแล้ว ${r.checked} เพจ · ${esc(dtLabel(r.at))}</p>`;
+  $('#cQueue').innerHTML = h;
+}
+$('#cQRe').onclick = loadQueue;
 let busy = false;
 async function publishNew() {
   const files = [...$('#fFiles').files], pages = [...$('#fPages').querySelectorAll('input:checked')].map(i => i.value);
@@ -407,7 +431,7 @@ async function publishNew() {
   // สำเร็จทุกเพจ: ล้างฟอร์มทั้งหมด / มีเพจไม่สำเร็จ: เก็บไฟล์กับแคปชันไว้ และติ๊กเฉพาะเพจที่ไม่สำเร็จ ให้กดโพสต์ซ้ำได้ทันที
   if (!bad.length) clearPublishForm();
   else { const ids = new Set(bad.map(r => r.page_id)); $('#fPages').querySelectorAll('input').forEach(i => { i.checked = ids.has(i.value); }); syncAll(); }
-  loadHist();
+  loadHist(); if (at) loadQueue();
 }
 $('#cForm').addEventListener('submit', async e => {
   e.preventDefault(); if (busy) return;
