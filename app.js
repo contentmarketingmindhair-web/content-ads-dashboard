@@ -346,7 +346,7 @@ function clearPublishForm() {
 }
 /* ประวัติการโพสต์จากเว็บ */
 let histSeq = 0;
-const dtLabel = t => { if (!t) return ''; const d = new Date(String(t).replace(' ', 'T')); return isNaN(d) ? t : d.toLocaleString('th-TH', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) + ' น.'; };
+const dtLabel = t => { const m = String(t || '').match(/(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/); if (!m) return t || ''; const d = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]); return d.toLocaleString('th-TH', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) + ' น.'; };
 async function loadHist() {
   const my = ++histSeq, box = $('#cHist');
   if (!box.children.length || box.querySelector('.err')) box.innerHTML = '<p class="mute">กำลังโหลด…</p>';
