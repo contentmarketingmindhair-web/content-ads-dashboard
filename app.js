@@ -459,37 +459,43 @@ function toast(t) {
 }
 
 /* ปฏิทิน */
-let cView = store.get('cad_cview') || 'cal', selDay = '';
+let cView = store.get('cad_cview') || 'cal', selDay = today();
 const TYPE_COLOR = {'รูปภาพ': 't1', 'วิดีโอ': 't2', 'รีล': 't3', 'อัลบั้ม': 't4', 'ไลฟ์': 't5', 'อื่นๆ': 't6'};
 const typeDot = t => `<i class="dot ${TYPE_COLOR[t] || 't6'}" aria-hidden="true"></i>`;
-document.querySelectorAll('[data-cv]').forEach(b => b.onclick = () => { cView = b.dataset.cv; store.set('cad_cview', cView); selDay = ''; renderContent(); });
+document.querySelectorAll('[data-cv]').forEach(b => b.onclick = () => { cView = b.dataset.cv; store.set('cad_cview', cView); selDay = cView === 'cal' && calMonth() === thisMonth() ? today() : ''; renderContent(); });
 function calMonth() { return $('#cMonth').value || thisMonth(); }
 function shiftMonth(k) {
   const [y, mo] = ymd(calMonth()); const d = new Date(y, mo - 1 + k, 1); const m = d.getFullYear() + '-' + pad(d.getMonth() + 1);
   const sel = $('#cMonth'); if (![...sel.options].some(o => o.value === m)) sel.add(new Option(mLong(m), m));
-  sel.value = m; selDay = ''; renderContent();
+  sel.value = m; selDay = m === thisMonth() ? today() : ''; renderContent();
 }
 $('#calPrev').onclick = () => shiftMonth(-1); $('#calNext').onclick = () => shiftMonth(1);
 $('#cDayClear').onclick = () => { selDay = ''; renderContent(); };
 function renderCal(rows) {
   const m = calMonth(), [y, mo] = ymd(m), days = new Date(y, mo, 0).getDate(), first = new Date(y, mo - 1, 1).getDay();
   const by = {}; rows.forEach(c => { if ((c.date || '').startsWith(m)) (by[c.date] = by[c.date] || []).push(c); });
-  const max = Math.max(1, ...Object.values(by).map(l => l.length));
-  const total = Object.values(by).reduce((s, l) => s + l.length, 0);
-  const types = {}; Object.values(by).flat().forEach(c => types[c.type || 'อื่นๆ'] = (types[c.type || 'อื่นๆ'] || 0) + 1);
+  // นับเป็นคอนเทนต์ที่ไม่ซ้ำกัน: โพสต์ที่รูปเหมือนกัน (ลงหลายสาขา) นับเป็น 1 คอนเทนต์
+  const mrows = Object.values(by).flat();
+  seedHashes(D.contents.map(c => [c.post_id, c.ihash]));
+  ensureHashes(mrows.map(c => ({id: c.post_id, url: c.thumb})), renderContent);
+  const grp = simGroups(mrows.map(c => ({k: c.code, h: IH[c.post_id]})));
+  const uniq = l => new Set(l.map(c => grp[c.code])).size;
+  const max = Math.max(1, ...Object.values(by).map(uniq));
+  const total = uniq(mrows), posts = mrows.length;
+  const types = {}, seen = new Set(); mrows.forEach(c => { if (seen.has(grp[c.code])) return; seen.add(grp[c.code]); types[c.type || 'อื่นๆ'] = (types[c.type || 'อื่นๆ'] || 0) + 1; });
   const active = Object.keys(by).length;
   $('#calTitle').textContent = mLong(m);
-  $('#calSum').innerHTML = `<span class="chip strong">${fmt(total)} คอนเทนต์</span><span class="chip">ลง ${fmt(active)} วัน · เฉลี่ย ${active ? (total / active).toFixed(1) : 0}/วัน</span>` +
+  $('#calSum').innerHTML = `<span class="chip strong">${fmt(total)} คอนเทนต์</span>${posts !== total ? `<span class="chip">${fmt(posts)} โพสต์ (รวมทุกสาขา)</span>` : ''}<span class="chip">ลง ${fmt(active)} วัน · เฉลี่ย ${active ? (total / active).toFixed(1) : 0} คอนเทนต์/วัน</span>` +
     Object.entries(types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<span class="chip">${typeDot(t)}${esc(t)} ${fmt(n)}</span>`).join('');
   const wd = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
   let h = wd.map(d => `<div class="wd">${d}</div>`).join('') + '<div class="day blank"></div>'.repeat(first);
   const td = today();
   for (let d = 1; d <= days; d++) {
-    const key = m + '-' + pad(d), l = by[key] || [], n = l.length;
+    const key = m + '-' + pad(d), l = by[key] || [], n = uniq(l);
     const lvl = n ? Math.min(4, Math.ceil(n / max * 4)) : 0;
     const br = {}; l.forEach(c => { const p = pname(c.page_id); br[p] = (br[p] || 0) + 1; });
     const brs = Object.entries(br).sort((a, b) => b[1] - a[1]);
-    const tps = {}; l.forEach(c => tps[c.type || 'อื่นๆ'] = (tps[c.type || 'อื่นๆ'] || 0) + 1);
+    const tps = {}, sn = new Set(); l.forEach(c => { if (sn.has(grp[c.code])) return; sn.add(grp[c.code]); tps[c.type || 'อื่นๆ'] = (tps[c.type || 'อื่นๆ'] || 0) + 1; });
     h += `<button type="button" class="day lv${lvl}${key === td ? ' today' : ''}${key === selDay ? ' sel' : ''}" data-day="${key}" aria-label="${d} ${esc(mLong(m))}: ${n} คอนเทนต์">
       <span class="dnum">${d}</span>${n ? `<span class="cnt"><b>${n}</b> คอนเทนต์</span>
       <span class="types">${Object.entries(tps).map(([t, k]) => `<span>${typeDot(t)}${k}</span>`).join('')}</span>
@@ -500,7 +506,7 @@ function renderCal(rows) {
 $('#cCal').addEventListener('click', e => {
   const b = e.target.closest('[data-day]'); if (!b) return;
   selDay = selDay === b.dataset.day ? '' : b.dataset.day; renderContent();
-  if (selDay) $('#cList').scrollIntoView({behavior: 'smooth', block: 'start'});
+  if (selDay) $('#cListTitle').scrollIntoView({behavior: 'smooth', block: 'start'});
 });
 
 function renderContent() {
@@ -517,9 +523,10 @@ function renderContent() {
   const q = $('#cQ').value.trim().toLowerCase(), m = mSel.value, pg = $('#cPage').value;
   const base = D.contents.filter(c => (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)));
   if (cView === 'cal') renderCal(base);
-  const list = base.filter(c => selDay ? c.date === selDay : (!m || (c.date || '').startsWith(m)))
+  const day = cView === 'cal' ? selDay : '', calNoDay = cView === 'cal' && !selDay;
+  const list = calNoDay ? [] : base.filter(c => day ? c.date === day : (!m || (c.date || '').startsWith(m)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.code.localeCompare(a.code));
-  $('#cDayClear').hidden = !selDay;
+  $('#cDayClear').hidden = true;
   // ดูทุกสาขา: รวมคอนเทนต์ที่ข้อความบรรทัดแรกเหมือนกัน (ลงหลายเพจ) เป็นการ์ดเดียว
   $('#cSameL').hidden = !!pg;
   const same = !pg && $('#cSame').checked, groups = [], gi = {};
@@ -534,7 +541,7 @@ function renderContent() {
     if (gi[k] !== undefined) groups[gi[k]].push(c);
     else { gi[k] = groups.length; groups.push([c]); }
   }
-  $('#cListTitle').textContent = (selDay ? `คอนเทนต์วันที่ ${dLabel(selDay)}` : 'รายการคอนเทนต์') + ` (${fmt(groups.length)}${groups.length !== list.length ? ` คอนเทนต์ จาก ${fmt(list.length)} โพสต์` : ''})`;
+  $('#cListTitle').textContent = calNoDay ? 'คอนเทนต์รายวัน' : (day ? `คอนเทนต์วันที่ ${dLabel(day)}` : 'รายการคอนเทนต์') + ` (${fmt(groups.length)}${groups.length !== list.length ? ` คอนเทนต์ จาก ${fmt(list.length)} โพสต์` : ''})`;
   const acts = c => `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
   const one = c => `<article class="citem">${thumb(c)}
       <div class="cmeta"><span class="code">${esc(c.code)}</span><span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
@@ -552,9 +559,9 @@ function renderContent() {
     </article>`;
   };
   $('#cList').innerHTML = list.length ? `<div class="clist">${groups.map(g => g.length > 1 ? many(g) : one(g[0])).join('')}</div>`
-    : `<div class="empty">${selDay ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
+    : `<div class="empty">${calNoDay ? 'กดวันที่ในปฏิทินเพื่อดูคอนเทนต์ที่โพสต์ในวันนั้น (ดูทั้งเดือนได้ที่มุมมอง "รายการ")' : day ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
 }
-$('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = ''; renderContent(); }; $('#cPage').onchange = $('#cSame').onchange = renderContent;
+$('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = cView === 'cal' && $('#cMonth').value === thisMonth() ? today() : ''; renderContent(); }; $('#cPage').onchange = $('#cSame').onchange = renderContent;
 $('#cList').addEventListener('click', async e => {
   const ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]'), br = e.target.closest('[data-brief]');
   if (br) openBrief(br.dataset.brief);
@@ -841,4 +848,33 @@ else {
   try { const c = JSON.parse(store.get(CACHE_KEY) || 'null'); if (c && c.me) { D = c; renderAll(); } } catch {}
   load().catch(err => { if (!/PIN/.test(err.message)) warn('โหลดข้อมูลไม่สำเร็จ: ' + err.message + (D ? ' (กำลังแสดงข้อมูลที่บันทึกไว้ล่าสุด)' : '')); });
 }
+
+/* ---------------- มือถือ: ดึงหน้าลงเพื่อรีเฟรช ----------------
+   ดึงโพสต์ใหม่จากเพจ (ตั้งแต่เมื่อวาน) แล้วโหลดข้อมูลทั้งหมดใหม่ ทีมที่ไม่มีสิทธิ์ดึงโพสต์จะโหลดข้อมูลใหม่อย่างเดียว */
+(() => {
+  const el = document.createElement('div'); el.id = 'ptr'; el.setAttribute('role', 'status'); document.body.append(el);
+  const TH = 70; let y0 = null, dy = 0, busyR = false;
+  const blocked = () => busyR || !D || !$('#gate').hidden || document.querySelector('dialog[open]') || window.scrollY > 0;
+  addEventListener('touchstart', e => { y0 = blocked() || e.touches.length > 1 ? null : e.touches[0].clientY; dy = 0; }, {passive: true});
+  addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy <= 0 || window.scrollY > 0) { el.className = ''; return; }
+    const d = Math.min(dy, 120);
+    el.className = 'show'; el.style.transform = `translate(-50%, ${d * .6}px)`;
+    el.textContent = dy > TH ? '↻ ปล่อยเพื่อรีเฟรช' : '↓ ดึงลงเพื่อรีเฟรช';
+  }, {passive: true});
+  addEventListener('touchend', async () => {
+    if (y0 === null) return; y0 = null;
+    if (dy <= TH) { el.className = ''; return; }
+    busyR = true; el.className = 'show spin'; el.style.transform = 'translate(-50%, 40px)';
+    try {
+      const canPull = D.me && ['admin', 'content', 'ads'].includes(D.me.team);
+      if (canPull) { el.textContent = 'กำลังดึงโพสต์ใหม่จากเพจ…'; const d = new Date(Date.now() - 86400000); await api('importPosts', d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())); }
+      el.textContent = 'กำลังโหลดข้อมูลใหม่…'; await load();
+      toast('อัปเดตข้อมูลล่าสุดแล้ว');
+    } catch (err) { toast('รีเฟรชไม่สำเร็จ: ' + err.message); }
+    busyR = false; el.className = '';
+  });
+})();
 }
