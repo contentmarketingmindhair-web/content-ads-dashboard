@@ -305,3 +305,9 @@ button.link{background:none;border:0;padding:4px 6px;min-height:0;color:var(--ac
 
 /* หน้าเข้าสู่ระบบ: ซ่อนแถบเมนูจนกว่าจะใส่ PIN ถูก */
 body.locked header nav,body.locked #who{display:none}
+/* ดึงหน้าลงเพื่อรีเฟรช (มือถือ) */
+html{overscroll-behavior-y:contain}
+#ptr{position:fixed;white-space:nowrap;top:0;left:50%;transform:translate(-50%,-60px);z-index:60;background:var(--card,#fff);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.12);opacity:0;pointer-events:none;transition:opacity .15s}
+#ptr.show{opacity:1}
+#ptr.spin::before{content:"";display:inline-block;width:12px;height:12px;margin-inline-end:8px;vertical-align:-2px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:ptrspin .8s linear infinite}
+@keyframes ptrspin{to{transform:rotate(360deg)}}

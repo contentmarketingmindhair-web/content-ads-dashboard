@@ -848,4 +848,33 @@ else {
   try { const c = JSON.parse(store.get(CACHE_KEY) || 'null'); if (c && c.me) { D = c; renderAll(); } } catch {}
   load().catch(err => { if (!/PIN/.test(err.message)) warn('โหลดข้อมูลไม่สำเร็จ: ' + err.message + (D ? ' (กำลังแสดงข้อมูลที่บันทึกไว้ล่าสุด)' : '')); });
 }
+
+/* ---------------- มือถือ: ดึงหน้าลงเพื่อรีเฟรช ----------------
+   ดึงโพสต์ใหม่จากเพจ (ตั้งแต่เมื่อวาน) แล้วโหลดข้อมูลทั้งหมดใหม่ ทีมที่ไม่มีสิทธิ์ดึงโพสต์จะโหลดข้อมูลใหม่อย่างเดียว */
+(() => {
+  const el = document.createElement('div'); el.id = 'ptr'; el.setAttribute('role', 'status'); document.body.append(el);
+  const TH = 70; let y0 = null, dy = 0, busyR = false;
+  const blocked = () => busyR || !D || !$('#gate').hidden || document.querySelector('dialog[open]') || window.scrollY > 0;
+  addEventListener('touchstart', e => { y0 = blocked() || e.touches.length > 1 ? null : e.touches[0].clientY; dy = 0; }, {passive: true});
+  addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy <= 0 || window.scrollY > 0) { el.className = ''; return; }
+    const d = Math.min(dy, 120);
+    el.className = 'show'; el.style.transform = `translate(-50%, ${d * .6}px)`;
+    el.textContent = dy > TH ? '↻ ปล่อยเพื่อรีเฟรช' : '↓ ดึงลงเพื่อรีเฟรช';
+  }, {passive: true});
+  addEventListener('touchend', async () => {
+    if (y0 === null) return; y0 = null;
+    if (dy <= TH) { el.className = ''; return; }
+    busyR = true; el.className = 'show spin'; el.style.transform = 'translate(-50%, 40px)';
+    try {
+      const canPull = D.me && ['admin', 'content', 'ads'].includes(D.me.team);
+      if (canPull) { el.textContent = 'กำลังดึงโพสต์ใหม่จากเพจ…'; const d = new Date(Date.now() - 86400000); await api('importPosts', d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())); }
+      el.textContent = 'กำลังโหลดข้อมูลใหม่…'; await load();
+      toast('อัปเดตข้อมูลล่าสุดแล้ว');
+    } catch (err) { toast('รีเฟรชไม่สำเร็จ: ' + err.message); }
+    busyR = false; el.className = '';
+  });
+})();
 }
