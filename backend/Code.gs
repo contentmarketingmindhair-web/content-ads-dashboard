@@ -934,10 +934,12 @@ function importPostsThisMonth() { return importPosts(); }
 function refreshThumbs() { return importPosts(fmtDate_(new Date(Date.now() - 45 * 86400000)), true); }
 
 function nightlySync() {
-  syncMeta(3);
-  try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {}
-  try { refreshThumbs(); } catch (e) {}
-  try { closeOldUploads_(); } catch (e) {}
+  try { syncMeta(3); } finally {
+    try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {}
+    try { refreshThumbs(); } catch (e) {}
+    try { closeOldUploads_(); } catch (e) {}
+    bumpVer_();
+  }
 }
 function backfill90() { syncMeta(90); }
 /** เรียกเองจากตัวแก้ไข: ดึงผลแอดตั้งแต่วันที่ 1 ของเดือนนี้ */
@@ -972,12 +974,13 @@ function fillPendingThumbs_(all, dry) {
 }
 function fillPendingThumbs() { const r = fillPendingThumbs_(); Logger.log(JSON.stringify(r)); return r; }
 function hourlyPosts() {
-  try { processIgQueue_(); } catch (e) { Logger.log('IG queue: ' + e); }
+  try { if (Object.keys(processIgQueue_() || {}).length) bumpVer_(); } catch (e) { Logger.log('IG queue: ' + e); }
   const h = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H'));
   // ทุก 15 นาทีเฉพาะ 07:00–22:59 (กลางคืนไม่มีคนโพสต์ และประหยัดโควตาเวลารันของ Google 90 นาที/วัน)
   if (h < 7 || h >= 23) return;
-  importPosts(fmtDate_(new Date(Date.now() - 86400000)));
-  try { fillPendingThumbs_(); } catch (e) {}
+  const r = importPosts(fmtDate_(new Date(Date.now() - 86400000)));
+  if (r && (r.added || r.thumbs || r.linked)) bumpVer_();
+  try { if (fillPendingThumbs_().some(function (x) { return x.ok; })) bumpVer_(); } catch (e) {}
 }
 function installNightlySync() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
@@ -1620,12 +1623,58 @@ function doPost(e) {
       need_(CURRENT_, a.teams);
       // แอดมินรับจอง (booking) ใช้ได้เฉพาะเมนูแอดมินรับจองและต้องแก้ไข
       if (CURRENT_.team === 'booking' && BOOKING_API_.indexOf(req.action) < 0) throw new Error('ไม่มีสิทธิ์ทำรายการนี้');
-      out = { ok: true, data: a.fn.apply(null, req.args || []) };
+      out = { ok: true, data: runCached_(req.action, a.fn, req.args || []) };
     }
   } catch (err) {
     out = { ok: false, error: String(err && err.message || err) };
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------------- แคชผลลัพธ์ (ให้เปิดเว็บเร็ว) ----------------
+// คำสั่งอ่านอย่างเดียวที่ช้า (อ่านชีตทั้งแผ่น) เก็บผลไว้ในแคช 6 ชม. ใช้ซ้ำจนกว่าข้อมูลจะเปลี่ยน
+// ทุกคำสั่งที่เขียนข้อมูล, รอบดึงข้อมูลอัตโนมัติ และการแก้ชีตเอง (onEdit) จะเปลี่ยนเลขเวอร์ชัน แคชเก่าจึงไม่ถูกใช้อีก
+const CACHED_API_ = ['bootstrap', 'leadCases', 'adReport'];
+const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts'];
+function dataVer_() { return PropertiesService.getScriptProperties().getProperty('DATA_VER') || '0'; }
+function bumpVer_() { try { PropertiesService.getScriptProperties().setProperty('DATA_VER', String(Date.now())); } catch (e) {} }
+function onEdit() { bumpVer_(); }
+function cacheKey_(s) {
+  return 'r_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s, Utilities.Charset.UTF_8));
+}
+function cacheGet_(key) {
+  try {
+    const c = CacheService.getScriptCache(), n = Number(c.get(key + '_n'));
+    if (!n) return null;
+    const ks = []; for (let i = 0; i < n; i++) ks.push(key + '_' + i);
+    const m = c.getAll(ks); let b64 = '';
+    for (let i = 0; i < n; i++) { if (m[ks[i]] == null) return null; b64 += m[ks[i]]; }
+    return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(b64), 'application/x-gzip')).getDataAsString('UTF-8'));
+  } catch (e) { return null; }
+}
+function cachePut_(key, val) {
+  try {
+    const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(val), 'application/json')).getBytes());
+    const SZ = 90000, o = {}; let n = 0;
+    for (let i = 0; i < b64.length; i += SZ) o[key + '_' + (n++)] = b64.slice(i, i + SZ);
+    if (n > 60) return;  // ใหญ่เกินไป ไม่เก็บ
+    o[key + '_n'] = String(n);
+    CacheService.getScriptCache().putAll(o, 21600);
+  } catch (e) {}
+}
+function runCached_(action, fn, args) {
+  if (CACHED_API_.indexOf(action) < 0) {
+    const out = fn.apply(null, args);
+    if (READ_API_.indexOf(action) < 0) bumpVer_();
+    return out;
+  }
+  // ผลของแอดมินรับจองต่างกันตามชื่อแอดมิน ทีมอื่นเห็นข้อมูลชุดเดียวกัน
+  const scope = isBooking_() ? 'b:' + str_(CURRENT_.owner) : 'all';
+  const key = cacheKey_([action, scope, dataVer_(), JSON.stringify(args)].join('|'));
+  let out = cacheGet_(key);
+  if (out == null) { out = fn.apply(null, args); cachePut_(key, out); }
+  if (action === 'bootstrap' && out) out.me = CURRENT_;
+  return out;
 }
 
 function doGet() {

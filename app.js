@@ -34,6 +34,13 @@ async function api(action, ...args) {
   if (!out.ok) { if (/PIN/.test(out.error || '')) showGate(out.error); throw new Error(out.error || 'เกิดข้อผิดพลาด'); }
   return out.data;
 }
+// คำสั่งอ่านข้อมูลที่หลายเมนูเรียกซ้ำกัน (เช่น ยอดจองเดือนเดียวกัน) ใช้ผลชุดเดียวกัน ไม่ยิงซ้ำ
+const memo = new Map();
+function capi(action, ...args) {
+  const k = action + JSON.stringify(args);
+  if (!memo.has(k)) memo.set(k, api(action, ...args).catch(e => { memo.delete(k); throw e; }));
+  return memo.get(k);
+}
 function showGate(msg) {
   store.del(PIN_KEY); store.del(CACHE_KEY);
   document.querySelectorAll('main > section').forEach(s => s.hidden = true);
@@ -50,8 +57,11 @@ $('#gate').addEventListener('submit', async e => {
 async function load() {
   const from = prevMonth(thisMonth(), 13);
   D = await api('bootstrap', from);
+  memo.clear();
   store.set(CACHE_KEY, JSON.stringify(D));
   renderAll(); route();
+  // โหลดล่วงหน้าเมนูที่ยังไม่ได้เปิด จะได้สลับเมนูแล้วเห็นข้อมูลทันที
+  if (can('report') && !R) setTimeout(() => loadReport(), 0);
 }
 function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
 
@@ -1059,7 +1069,7 @@ let bookSeq = {};
 function loadBook(m) {
   if (!m || BOOK[m] || bookSeq[m]) return;
   bookSeq[m] = 1;
-  api('leadCases', {month: m, page_id: ''}).then(r => { BOOK[m] = r; renderLeads(); renderDash(); }).catch(() => {}).finally(() => { bookSeq[m] = 0; });
+  capi('leadCases', {month: m, page_id: ''}).then(r => { BOOK[m] = r; renderLeads(); renderDash(); }).catch(() => {}).finally(() => { bookSeq[m] = 0; });
 }
 /* แถวสรุปลูกค้า (เดือน, สาขา, แอดมิน, แหล่ง) โดย "จองแล้ว" ของสาขาที่มีคำสั่งซื้อ = จำนวนคนจากคำสั่งซื้อที่นับเป็นยอดจอง */
 function leadsB(m, pg) {
@@ -1075,7 +1085,7 @@ function leadsB(m, pg) {
 async function loadCases() {
   const m = $('#oMonth').value, pg = $('#oBranch').value, my = ++caseSeq;
   if (!m) return;
-  try { const r = await api('leadCases', {month: m, page_id: pg}); if (my === caseSeq) renderCases(r, m, pg); }
+  try { const r = await capi('leadCases', {month: m, page_id: pg}); if (my === caseSeq) renderCases(r, m, pg); }
   catch (e) { if (my === caseSeq) $('#oBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
 }
 function renderCases(r, m, pg) {
@@ -1125,7 +1135,7 @@ function renderCases(r, m, pg) {
   $('#oBox').querySelectorAll('tr[data-day]').forEach(tr => { tr.onclick = tr.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault?.(); caseDay = tr.dataset.day; caseQ = ''; renderCases(r, m, pg); }; });
   $('#oBox').querySelectorAll('select.oown').forEach(sel => { sel.onchange = async () => {
     if (!sel.value) return; const owner = sel.value === '__auto' ? '' : sel.value; sel.disabled = true;
-    try { await api('setOrderOwner', {order_id: sel.dataset.oid, owner}); for (const k in BOOK) delete BOOK[k]; toast(owner ? 'ล็อกแอดมินเป็น ' + (nick(owner) || owner) + ' แล้ว' : 'ปลดล็อกแล้ว'); loadCases(); }
+    try { await api('setOrderOwner', {order_id: sel.dataset.oid, owner}); for (const k in BOOK) delete BOOK[k]; memo.clear(); toast(owner ? 'ล็อกแอดมินเป็น ' + (nick(owner) || owner) + ' แล้ว' : 'ปลดล็อกแล้ว'); loadCases(); }
     catch (e) { toast('แก้ไม่สำเร็จ: ' + e.message); sel.disabled = false; sel.value = ''; }
   }; });
   const qi = $('#oQ'); if (qi) qi.oninput = () => { caseQ = qi.value; const pos = qi.selectionStart; renderCases(r, m, pg); const n = $('#oQ'); n.focus(); n.setSelectionRange(pos, pos); };
@@ -1141,7 +1151,7 @@ function renderFixMenu() {
 async function loadFix() {
   const m = $('#fxMonth').value, pg = $('#fxBranch').value, my = ++fixSeq;
   if (!m) return;
-  try { const r = await api('leadCases', {month: m, page_id: pg}); if (my === fixSeq) { fixData = {r, m, pg}; renderFix(); } }
+  try { const r = await capi('leadCases', {month: m, page_id: pg}); if (my === fixSeq) { fixData = {r, m, pg}; renderFix(); } }
   catch (e) { if (my === fixSeq) $('#fxBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
 }
 function renderFix() {
@@ -1218,7 +1228,7 @@ $('#oGo').onclick = async () => {
   try {
     const r = await api('importOrders', {page_id: $('#oPage').value, rows: oRows});
     $('#oMsg').textContent = `บันทึกแล้ว: สาขา${pname(r.page_id)} ใหม่ ${fmt(r.added)} รายการ อัปเดต ${fmt(r.changed)} รายการ${r.other ? ` · ข้าม ${fmt(r.other)} รายการที่เคยบันทึกเป็นสาขาอื่น` : ''}`;
-    for (const k in BOOK) delete BOOK[k]; loadFix();
+    for (const k in BOOK) delete BOOK[k]; memo.clear(); loadFix();
     $('#oText').value = ''; oRows = []; $('#oBranch').value = r.page_id; caseDay = ''; loadCases();
   } catch (err) { $('#oMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; $('#oGo').disabled = false; }
 };
@@ -1268,7 +1278,7 @@ $('#lGo').onclick = async () => {
     const r = await api('importLeads', {page_id: $('#lUpPage').value, rows: lRows});
     $('#lMsg').textContent = `นำเข้าแล้ว: สาขา${pname(r.page_id)} (${r.how}) ใหม่ ${fmt(r.added)} คน อัปเดต ${fmt(r.changed)} คน${r.touched ? ` · กลับมาทักผ่านแอด ${fmt(r.touched)} คน` : ''}`;
     lRows = null; $('#lFile').value = ''; $('#lDrop').classList.remove('has'); $('#lDropT').textContent = 'ลากไฟล์ .csv มาวางตรงนี้';
-    $('#lPage').value = r.page_id; for (const k in BOOK) delete BOOK[k]; await load();
+    $('#lPage').value = r.page_id; for (const k in BOOK) delete BOOK[k]; memo.clear(); await load();
   } catch (err) { $('#lMsg').textContent = 'นำเข้าไม่สำเร็จ: ' + err.message; $('#lGo').disabled = false; }
 };
 
