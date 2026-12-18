@@ -486,7 +486,7 @@ function leadsAgg_(fromMonth) {
 function importLeads(o) {
   o = o || {}; const rows = o.rows || [];
   if (!Array.isArray(rows) || !rows.length) throw new Error('ไม่มีข้อมูล');
-  if (rows.length > 20000) throw new Error('ไฟล์ใหญ่เกิน 20,000 แถว');
+  if (rows.length > 60000) throw new Error('ไฟล์ใหญ่เกิน 60,000 แถว');
   let pid = mainPage_(o.page_id), how = 'เลือกเอง';
   if (!pid) {
     const adPage = {}; rows_('AdStats').forEach(function (r) { if (r.ad_id) adPage[str_(r.ad_id)] = str_(r.page_id); });
@@ -503,11 +503,16 @@ function importLeads(o) {
     s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold');
     const all = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
     const idx = {}; all.forEach(function (r, i) { idx[str_(r[0])] = i; });
-    const now = now_(); let added = 0, changed = 0, touched = 0;
+    const now = now_(); let added = 0, changed = 0, touched = 0, skipped = 0;
+    // แชตเก่า (ทักมาเกิน 100 วัน) เก็บเฉพาะที่สร้างคอนเวอร์ชั่นแล้ว หรือชื่อตรงกับคำสั่งซื้อของสาขานี้ (ลูกค้าเก่ากลับมาจอง) ชีตจะได้ไม่ใหญ่เกิน
+    const norm = function (x) { return str_(x, 120).toLowerCase().replace(/\s+/g, ' '); };
+    const ordName = {}; if (ss_().getSheetByName('Orders')) rows_('Orders').forEach(function (x) { if (mainPage_(x.page_id) === pid) ordName[norm(x.name)] = 1; });
+    const oldCut = fmtDate_(new Date(Date.now() - 100 * 86400000));
     const cI = h.indexOf('ad_ids'), cH = h.indexOf('ad_hist'), cF = h.indexOf('first_up'), cU = h.indexOf('updated_at');
     rows.forEach(function (r) {
       const key = str_(r.k, 80); const created = str_(r.created, 16);
       if (!key || !/^\d{4}-\d{2}-\d{2}/.test(created)) return;
+      if (idx[key] === undefined && created.slice(0, 10) < oldCut && !r.conv && !ordName[norm(r.name)]) { skipped++; return; }
       const ids = adIdSet_(r.ad_ids || r.ad_id);
       const row = toRow_('Leads', { key: key, page_id: pid, created: created, month: created.slice(0, 7), source: str_(r.source, 40),
         channel: str_(r.channel, 40), stage: str_(r.stage, 60), conv: r.conv ? 1 : 0, owner: str_(r.owner, 60) || 'Unassigned',
