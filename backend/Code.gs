@@ -84,7 +84,7 @@ const SH = {
   // ลูกค้าจากศูนย์ข้อมูลลูกค้า (Business Suite) ไม่เก็บชื่อ/เบอร์ key = รหัสที่เบราว์เซอร์สร้างจากชื่อ+เวลา
   Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at', 'name'],
   // คำสั่งซื้อจากหน้า "คำสั่งซื้อ" ใน Business Suite (คัดลอกมาวาง) amount = จำนวนคนที่จอง (1 บาท = 1 คน)
-  Orders:    ['order_id', 'page_id', 'name', 'created', 'month', 'status', 'amount', 'updated_at']
+  Orders:    ['order_id', 'page_id', 'name', 'created', 'month', 'status', 'amount', 'updated_at', 'lk_owner', 'lk_src', 'lk_at', 'lk_by']
 };
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -506,7 +506,7 @@ function importOrders(o) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     let s = ss_().getSheetByName('Orders');
-    if (!s) { s = ss_().insertSheet('Orders'); s.getRange('A:H').setNumberFormat('@'); s.setFrozenRows(1); }
+    if (!s) { s = ss_().insertSheet('Orders'); s.getRange('A:L').setNumberFormat('@'); s.setFrozenRows(1); }
     const h = SH.Orders; s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold');
     const n = s.getLastRow() - 1, all = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
     const idx = {}; all.forEach(function (r, i) { idx[str_(r[0])] = i; });
@@ -521,6 +521,7 @@ function importOrders(o) {
         const old = all[idx[id]];
         if (str_(old[1]) !== pid) { other++; return; }   // เลขนี้อยู่สาขาอื่นแล้ว (วางผิดสาขา) ไม่ทับ
         if (String(old[5]) !== String(row[5]) || String(old[6]) !== String(row[6])) changed++;
+        for (let j = 8; j < h.length; j++) row[j] = old[j] === undefined ? '' : old[j];   // เก็บแอดมินที่ล็อกไว้
         all[idx[id]] = row;
       }
     });
@@ -528,6 +529,21 @@ function importOrders(o) {
     log_(CURRENT_.name, 'นำเข้าคำสั่งซื้อ', { page_id: pid, added: added, changed: changed });
     return { page_id: pid, added: added, changed: changed, other: other, total: rows.length };
   } finally { lock.releaseLock(); }
+}
+/** หัวหน้าฝ่าย: กำหนดแอดมินของคำสั่งซื้อเอง (owner ว่าง = กลับไปใช้ข้อมูลจากแชตล่าสุด) */
+function setOrderOwner(o) {
+  o = o || {}; const id = str_(o.order_id, 30).replace(/\D/g, ''), owner = str_(o.owner, 120);
+  if (!id) throw new Error('ไม่พบเลขคำสั่งซื้อ');
+  const lk = LockService.getScriptLock(); lk.waitLock(20000);
+  try {
+    ensureHeaders_('Orders');
+    const r = rows_('Orders').filter(function (x) { return str_(x.order_id) === id; })[0];
+    if (!r) throw new Error('ไม่พบคำสั่งซื้อ #' + id);
+    const c = SH.Orders.indexOf('lk_owner') + 1;
+    sheet_('Orders').getRange(r._row, c, 1, 4).setNumberFormat('@').setValues([owner ? [owner, str_(r.lk_src), now_(), CURRENT_.name] : ['', '', '', '']]);
+    log_(CURRENT_.name, 'แก้แอดมินคำสั่งซื้อ', { order_id: id, from: str_(r.lk_owner), to: owner || '(อัตโนมัติ)' });
+    return { order_id: id, owner: owner };
+  } finally { lk.releaseLock(); }
 }
 /** จับคู่คำสั่งซื้อกับลูกค้าในศูนย์ข้อมูลลูกค้า ด้วยชื่อ (สาขาเดียวกัน) ของเดือนที่เลือก */
 function leadCases(o) {
@@ -539,7 +555,7 @@ function leadCases(o) {
   const leads = allLeads.filter(function (l) { return (!pg || str_(l.page_id) === pg) && str_(l.name); });
   const byName = {};
   leads.forEach(function (l) { const k = str_(l.page_id) + '|' + norm(l.name); (byName[k] = byName[k] || []).push(l); });
-  const used = {}, orders = [];
+  const used = {}, orders = [], toLock = [];
   os.filter(function (x) { return str_(x.month) === m && (!pg || str_(x.page_id) === pg); }).forEach(function (x) {
     const cands = byName[str_(x.page_id) + '|' + norm(x.name)] || [], at = str_(x.created);
     // ลูกค้าที่ทักมาก่อนสร้างคำสั่งซื้อ และใกล้ที่สุด
@@ -552,10 +568,22 @@ function leadCases(o) {
     });
     if (!best && cands.length) best = cands.filter(isConv)[0] || cands[0];
     if (best) used[str_(best.key)] = 1;
-    orders.push({ id: str_(x.order_id), page_id: str_(x.page_id), name: str_(x.name), at: at, status: str_(x.status), amount: num_(x.amount),
+    const o = { id: str_(x.order_id), page_id: str_(x.page_id), name: str_(x.name), at: at, status: str_(x.status), amount: num_(x.amount),
       owner: best ? str_(best.owner) : '', src: best ? leadSrc_(best.source) : '', lead_at: best ? str_(best.created) : '', stage: best ? str_(best.stage) : '',
-      conv: best ? isConv(best) : false });
+      conv: best ? isConv(best) : false, locked: false };
+    // ล็อก: ครั้งแรกที่คำสั่งซื้อนับเป็นยอดจอง จำแอดมินและที่มาไว้ เปลี่ยนแอดมิน/ระยะในแชตทีหลังยอดเดิมไม่ย้ายไม่หาย
+    if (str_(x.lk_owner)) { o.owner = str_(x.lk_owner); o.src = str_(x.lk_src) || o.src; o.conv = true; o.locked = true; o.lk_by = str_(x.lk_by); }
+    else if (PAID_RE_.test(o.status) && o.owner && o.conv) toLock.push([x._row, o.owner, o.src]);
+    orders.push(o);
   });
+  if (toLock.length) {
+    const lk = LockService.getScriptLock(); lk.waitLock(20000);
+    try {
+      const s = sheet_('Orders'), c = SH.Orders.indexOf('lk_owner') + 1, t = now_();
+      ensureHeaders_('Orders');
+      toLock.forEach(function (a) { s.getRange(a[0], c, 1, 4).setNumberFormat('@').setValues([[a[1], a[2], t, 'ระบบ']]); });
+    } finally { lk.releaseLock(); }
+  }
   const noOrder = leads.filter(function (l) {
     const conv = String(l.conv) === '1' || String(l.conv).toUpperCase() === 'TRUE';
     return conv && str_(l.month) === m && !used[str_(l.key)];
@@ -1505,6 +1533,7 @@ const API_ = {
   importLeads:    { teams: null, fn: importLeads },
   importOrders:   { teams: null, fn: importOrders },
   leadCases:      { teams: null, fn: leadCases },
+  setOrderOwner:  { teams: ['__admin_only'], fn: setOrderOwner },
   syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
   importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } },
   adReport:       { teams: null, fn: function (f, t, posted) { return adReport(f, t, !!posted); } },

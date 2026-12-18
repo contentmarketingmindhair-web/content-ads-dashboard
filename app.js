@@ -1104,7 +1104,8 @@ function renderCases(r, m, pg) {
       else { x.ppl += num(o.amount); x[o.src === 'ads' ? 'ads' : 'org'] += num(o.amount); } });
     const dl = Object.values(days).sort((a, b) => b.d.localeCompare(a.d));
     if (!days[caseDay]) caseDay = dl.length ? dl[0].d : '';
-    const q = caseQ.trim().toLowerCase();
+    const q = caseQ.trim().toLowerCase(), isAdm = D.me.team === 'admin';
+    const owners = isAdm ? [...new Set([...r.orders.map(o => o.owner), ...(D.leads || []).map(x => x.owner)].filter(w => w && w !== 'อื่นๆ' && w !== 'Unassigned'))].sort() : [];
     const list = r.orders.filter(o => q ? (o.name.toLowerCase().includes(q) || (nick(o.owner) || '').toLowerCase().includes(q)) : o.at.slice(0, 10) === caseDay).sort((a, b) => b.at.localeCompare(a.at));
     h += `<h3 style="margin:16px 0 8px;font-size:15px">รายวัน <small class="mute" style="font-weight:400">กดที่วันเพื่อดูรายชื่อลูกค้า</small></h3>
       <div class="scroll" style="max-height:280px;overflow:auto"><table class="stack days"><thead><tr><th>วันที่</th><th class="n">คำสั่งซื้อ</th><th class="n">จองแล้ว (คน)</th><th class="n">จากแอด</th><th class="n">ทักมาเอง</th><th class="n">แชตยังไม่เปลี่ยนระยะ</th><th class="n">ยังไม่ชำระ/จัดส่ง</th><th class="n">หาแชตไม่เจอ</th></tr></thead><tbody>${
@@ -1112,7 +1113,7 @@ function renderCases(r, m, pg) {
       <div class="bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 8px"><h3 style="margin:0;font-size:15px;flex:1 1 auto">${q ? `ผลค้นหา "${esc(caseQ.trim())}" ทั้งเดือน` : `ลูกค้าวันที่ ${esc(dLabel(caseDay))}`} <small class="mute" style="font-weight:400">${fmt(list.length)} รายการ</small></h3>
       <input id="oQ" type="search" placeholder="ค้นหาชื่อลูกค้าหรือแอดมิน (ทั้งเดือน)" value="${esc(caseQ)}" style="max-width:300px"></div>
       <div class="scroll"><table class="stack"><thead><tr><th>ลูกค้า</th>${pg ? '' : '<th>สาขา</th>'}<th>เวลา</th><th class="n">คน</th><th>สถานะ</th><th>แอดมิน</th><th>มาจาก</th></tr></thead><tbody>${
-      list.map(o => `<tr${BOOKED(o) ? '' : ' class="mute"'}><td><a href="${ordUrl(o)}" target="_blank" rel="noopener" title="เปิดคำสั่งซื้อใน Business Suite">${esc(o.name)}</a><br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(q ? dLabel(o.at.slice(0, 10)) + ' ' + o.at.slice(11) : o.at.slice(11))}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}${PAID(o.status) && o.owner && !o.conv ? '<br><small class="bad">แชตยังไม่เปลี่ยนระยะ ยังไม่นับ</small>' : ''}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}</td><td>${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
+      list.map(o => `<tr${BOOKED(o) ? '' : ' class="mute"'}><td><a href="${ordUrl(o)}" target="_blank" rel="noopener" title="เปิดคำสั่งซื้อใน Business Suite">${esc(o.name)}</a><br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(q ? dLabel(o.at.slice(0, 10)) + ' ' + o.at.slice(11) : o.at.slice(11))}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}${PAID(o.status) && o.owner && !o.conv ? '<br><small class="bad">แชตยังไม่เปลี่ยนระยะ ยังไม่นับ</small>' : ''}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}${o.locked ? ` <span title="ล็อกแอดมินไว้แล้ว${o.lk_by && o.lk_by !== 'ระบบ' ? ' (แก้โดย ' + esc(o.lk_by) + ')' : ''} เปลี่ยนในแชตทีหลังยอดไม่ย้าย" aria-label="ล็อกแล้ว">🔒</span>` : ''}${isAdm ? `<br><select class="sm oown" data-oid="${esc(o.id)}" aria-label="แก้แอดมินของ ${esc(o.name)}"><option value="">แก้แอดมิน…</option>${owners.map(w => `<option value="${esc(w)}">${esc(nick(w) || w)}</option>`).join('')}${o.locked ? '<option value="__auto">ปลดล็อก (ใช้ข้อมูลจากแชต)</option>' : ''}</select>` : ''}</td><td>${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
     const nFix = wait.length + lost.length + r.noOrder.length;
     if (nFix) h += `<p class="fixlink"><a href="#fix">มี ${fmt(nFix)} รายการที่ต้องแก้ไข (ยังไม่นับเป็นยอดจอง ${fmt(ppl(wait) + ppl(lost))} คน) ดูในเมนู "ต้องแก้ไข" ›</a></p>`;
   }
@@ -1122,6 +1123,11 @@ function renderCases(r, m, pg) {
   if (warn.length) h += `<p class="mute" style="font-size:13px;margin:10px 0 0">${warn.map(esc).join('<br>')}</p>`;
   $('#oBox').innerHTML = h;
   $('#oBox').querySelectorAll('tr[data-day]').forEach(tr => { tr.onclick = tr.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault?.(); caseDay = tr.dataset.day; caseQ = ''; renderCases(r, m, pg); }; });
+  $('#oBox').querySelectorAll('select.oown').forEach(sel => { sel.onchange = async () => {
+    if (!sel.value) return; const owner = sel.value === '__auto' ? '' : sel.value; sel.disabled = true;
+    try { await api('setOrderOwner', {order_id: sel.dataset.oid, owner}); for (const k in BOOK) delete BOOK[k]; toast(owner ? 'ล็อกแอดมินเป็น ' + (nick(owner) || owner) + ' แล้ว' : 'ปลดล็อกแล้ว'); loadCases(); }
+    catch (e) { toast('แก้ไม่สำเร็จ: ' + e.message); sel.disabled = false; sel.value = ''; }
+  }; });
   const qi = $('#oQ'); if (qi) qi.oninput = () => { caseQ = qi.value; const pos = qi.selectionStart; renderCases(r, m, pg); const n = $('#oQ'); n.focus(); n.setSelectionRange(pos, pos); };
 }
 /* ---------- เมนู "ต้องแก้ไข": รายการที่ยังไม่นับเป็นยอดจอง พร้อมปุ่มเปิดใน Business Suite ---------- */
