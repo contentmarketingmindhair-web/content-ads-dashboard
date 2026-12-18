@@ -1089,7 +1089,7 @@ function renderCases(r, m, pg) {
     const paid = r.orders.filter(o => PAID(o.status)), unpaid = r.orders.filter(o => !PAID(o.status));
     const ppl = xs => xs.reduce((t, o) => t + num(o.amount), 0);
     const matched = paid.filter(BOOKED), lost = paid.filter(o => !o.owner), wait = paid.filter(o => o.owner && !o.conv);
-    h += `<div class="kpis" style="margin-bottom:12px">${[['จองแล้ว (คน)', fmt(ppl(matched)), 1], ['คำสั่งซื้อที่นับเป็นยอดจอง', fmt(matched.length)], ['จากแอด (คน)', fmt(ppl(matched.filter(o => o.src === 'ads')))], ['ทักมาเอง (คน)', fmt(ppl(matched.filter(o => o.src === 'organic')))], ['แชตยังไม่เปลี่ยนระยะ', fmt(wait.length)], ['ยังไม่ชำระ/จัดส่ง', fmt(unpaid.length)], ['หาแชตไม่เจอ', fmt(lost.length)]]
+    h += `<div class="kpis" style="margin-bottom:12px">${[['จองแล้ว (คน)', fmt(ppl(matched)), 1], ['คำสั่งซื้อที่นับเป็นยอดจอง', fmt(matched.length)], ['จากแอด (คน)', fmt(ppl(matched.filter(o => o.src === 'ads')))], ['ทักมาเอง (คน)', fmt(ppl(matched.filter(o => o.src === 'organic')))], ['Meta นับจองจากแอด (เทียบ)', fmt(Object.values(r.meta || {}).reduce((t, v) => t + num(v), 0))], ['แชตยังไม่เปลี่ยนระยะ', fmt(wait.length)], ['ยังไม่ชำระ/จัดส่ง', fmt(unpaid.length)], ['หาแชตไม่เจอ', fmt(lost.length)]]
       .map(([l, v, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div></div>`).join('')}</div>`;
     // รายแอดมิน (นับคนจากคำสั่งซื้อที่ชำระแล้ว)
     const by = {};
@@ -1113,7 +1113,7 @@ function renderCases(r, m, pg) {
       <div class="bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 8px"><h3 style="margin:0;font-size:15px;flex:1 1 auto">${q ? `ผลค้นหา "${esc(caseQ.trim())}" ทั้งเดือน` : `ลูกค้าวันที่ ${esc(dLabel(caseDay))}`} <small class="mute" style="font-weight:400">${fmt(list.length)} รายการ</small></h3>
       <input id="oQ" type="search" placeholder="ค้นหาชื่อลูกค้าหรือแอดมิน (ทั้งเดือน)" value="${esc(caseQ)}" style="max-width:300px"></div>
       <div class="scroll"><table class="stack"><thead><tr><th>ลูกค้า</th>${pg ? '' : '<th>สาขา</th>'}<th>เวลา</th><th class="n">คน</th><th>สถานะ</th><th>แอดมิน</th><th>มาจาก</th></tr></thead><tbody>${
-      list.map(o => `<tr${BOOKED(o) ? '' : ' class="mute"'}><td><a href="${ordUrl(o)}" target="_blank" rel="noopener" title="เปิดคำสั่งซื้อใน Business Suite">${esc(o.name)}</a><br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(q ? dLabel(o.at.slice(0, 10)) + ' ' + o.at.slice(11) : o.at.slice(11))}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}${PAID(o.status) && o.owner && !o.conv ? '<br><small class="bad">แชตยังไม่เปลี่ยนระยะ ยังไม่นับ</small>' : ''}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}${o.locked ? ` <span title="ล็อกแอดมินไว้แล้ว${o.lk_by && o.lk_by !== 'ระบบ' ? ' (แก้โดย ' + esc(o.lk_by) + ')' : ''} เปลี่ยนในแชตทีหลังยอดไม่ย้าย" aria-label="ล็อกแล้ว">🔒</span>` : ''}${isAdm ? `<br><select class="sm oown" data-oid="${esc(o.id)}" aria-label="แก้แอดมินของ ${esc(o.name)}"><option value="">แก้แอดมิน…</option>${owners.map(w => `<option value="${esc(w)}">${esc(nick(w) || w)}</option>`).join('')}${o.locked ? '<option value="__auto">ปลดล็อก (ใช้ข้อมูลจากแชต)</option>' : ''}</select>` : ''}</td><td>${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
+      list.map(o => `<tr${BOOKED(o) ? '' : ' class="mute"'}><td><a href="${ordUrl(o)}" target="_blank" rel="noopener" title="เปิดคำสั่งซื้อใน Business Suite">${esc(o.name)}</a><br><small class="mute">#${esc(o.id)}</small></td>${pg ? '' : `<td>${esc(pname(o.page_id))}</td>`}<td>${esc(q ? dLabel(o.at.slice(0, 10)) + ' ' + o.at.slice(11) : o.at.slice(11))}</td><td class="n">${fmt(o.amount)}</td><td>${esc(o.status)}${PAID(o.status) && o.owner && !o.conv ? '<br><small class="bad">แชตยังไม่เปลี่ยนระยะ ยังไม่นับ</small>' : ''}</td><td>${o.owner ? esc(nick(o.owner) || 'ยังไม่มีคนรับ') : '<span class="bad">หาแชตไม่เจอ</span>'}${o.locked ? ` <span title="ล็อกแอดมินไว้แล้ว${o.lk_by && o.lk_by !== 'ระบบ' ? ' (แก้โดย ' + esc(o.lk_by) + ')' : ''} เปลี่ยนในแชตทีหลังยอดไม่ย้าย" aria-label="ล็อกแล้ว">🔒</span>` : ''}${isAdm ? `<br><select class="sm oown" data-oid="${esc(o.id)}" aria-label="แก้แอดมินของ ${esc(o.name)}"><option value="">แก้แอดมิน…</option>${owners.map(w => `<option value="${esc(w)}">${esc(nick(w) || w)}</option>`).join('')}${o.locked ? '<option value="__auto">ปลดล็อก (ใช้ข้อมูลจากแชต)</option>' : ''}</select>` : ''}</td><td title="${esc(o.src_how || '')}">${o.src === 'ads' ? 'แอด' : o.src === 'organic' ? 'ทักมาเอง' : '-'}${o.src_how && /ประมาณ/.test(o.src_how) ? '<br><small class="mute">ประมาณ</small>' : ''}</td></tr>`).join('') || '<tr><td class="empty">ไม่พบ</td></tr>'}</tbody></table></div>`;
     const nFix = wait.length + lost.length + r.noOrder.length;
     if (nFix) h += `<p class="fixlink"><a href="#fix">มี ${fmt(nFix)} รายการที่ต้องแก้ไข (ยังไม่นับเป็นยอดจอง ${fmt(ppl(wait) + ppl(lost))} คน) ดูในเมนู "ต้องแก้ไข" ›</a></p>`;
   }
@@ -1244,7 +1244,7 @@ async function readLeads(file) {
     const created = leadDate(g(r, 'created')); if (!created) continue;
     const labels = g(r, 'labels'), stage = g(r, 'stage');
     out.push({k: await sha([g(r, 'name'), g(r, 'phone'), g(r, 'created')].join('|')), name: g(r, 'name'), created, source: g(r, 'source'), channel: g(r, 'channel'), stage,
-      conv: /คอนเวอร์ชั่น|คอนเวอร์ชัน|convert/i.test(stage), owner: g(r, 'owner') || 'Unassigned', ad_id: (labels.match(/ad_id\.(\d+)/) || [])[1] || ''});
+      conv: /คอนเวอร์ชั่น|คอนเวอร์ชัน|convert/i.test(stage), owner: g(r, 'owner') || 'Unassigned', ad_ids: [...new Set([...labels.matchAll(/ad_id\.(\d+)/g)].map(x => x[1]))].join(',')});
   }
   return out;
 }
@@ -1266,7 +1266,7 @@ $('#lGo').onclick = async () => {
   if (!lRows) return; $('#lGo').disabled = true; $('#lMsg').textContent = 'กำลังนำเข้า…';
   try {
     const r = await api('importLeads', {page_id: $('#lUpPage').value, rows: lRows});
-    $('#lMsg').textContent = `นำเข้าแล้ว: สาขา${pname(r.page_id)} (${r.how}) ใหม่ ${fmt(r.added)} คน อัปเดต ${fmt(r.changed)} คน`;
+    $('#lMsg').textContent = `นำเข้าแล้ว: สาขา${pname(r.page_id)} (${r.how}) ใหม่ ${fmt(r.added)} คน อัปเดต ${fmt(r.changed)} คน${r.touched ? ` · กลับมาทักผ่านแอด ${fmt(r.touched)} คน` : ''}`;
     lRows = null; $('#lFile').value = ''; $('#lDrop').classList.remove('has'); $('#lDropT').textContent = 'ลากไฟล์ .csv มาวางตรงนี้';
     $('#lPage').value = r.page_id; for (const k in BOOK) delete BOOK[k]; await load();
   } catch (err) { $('#lMsg').textContent = 'นำเข้าไม่สำเร็จ: ' + err.message; $('#lGo').disabled = false; }
