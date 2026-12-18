@@ -248,20 +248,20 @@ function isBooking_() { return !!(CURRENT_ && CURRENT_.team === 'booking'); }
 function isMine_(owner) { return isBooking_() && normOwner_(owner) === normOwner_(CURRENT_.owner); }
 const PAID_RE_ = /ชำระเงินแล้ว|จัดส่งแล้ว|ส่งแล้ว|paid|shipped|delivered|completed/i;
 /** ข้อมูลสำหรับแอดมินรับจอง: เห็นเฉพาะของตัวเอง ส่วนของคนอื่นรวมเป็น "อื่นๆ" (ใช้แค่ยอดรวมสาขา) */
-function bootstrapBooking_(fromMonth) {
-  const leads = leadsAgg_(fromMonth), agg = {};
-  leads.rows.forEach(function (r) {
+function bootstrapBooking_(full) {
+  const agg = {};
+  (full.leads || []).forEach(function (r) {
     const owner = isMine_(r.owner) ? r.owner : OTHERS_, k = r.month + '|' + r.page_id + '|' + owner + '|' + r.src;
     const a = agg[k] || (agg[k] = { month: r.month, page_id: r.page_id, owner: owner, src: r.src, leads: 0, conv: 0 });
     a.leads += r.leads; a.conv += r.conv;
   });
-  const props = PropertiesService.getScriptProperties();
-  return { me: CURRENT_, pages: pages_(), contents: [], stats: [], audiences: [], statuses: STATUSES,
-    leads: Object.keys(agg).map(function (k) { return agg[k]; }), leadsInfo: leads.info,
-    lastSync: props.getProperty('LAST_SYNC') || '', lastSyncNote: '' };
+  return { me: CURRENT_, pages: full.pages, contents: [], stats: [], audiences: [], statuses: full.statuses,
+    leads: Object.keys(agg).map(function (k) { return agg[k]; }), leadsInfo: full.leadsInfo,
+    lastSync: full.lastSync, lastSyncNote: '' };
 }
-function bootstrap(fromMonth) {
-  if (isBooking_()) return bootstrapBooking_(str_(fromMonth) || '0000-00');
+function bootstrap(fromMonth) { const f = bootstrapFull_(fromMonth); return isBooking_() ? bootstrapBooking_(f) : f; }
+// ข้อมูลชุดเต็ม (ไม่ขึ้นกับว่าใครเปิด) คำนวณครั้งเดียวแล้วเก็บในแคช ทุกคนใช้ร่วมกัน
+function bootstrapFull_(fromMonth) {
   const contents = rows_('Contents').map(contentOut_);
   const match = matcher_(contents);
   fromMonth = str_(fromMonth) || '0000-00';
@@ -581,7 +581,8 @@ function setOrderOwner(o) {
   } finally { lk.releaseLock(); }
 }
 /** จับคู่คำสั่งซื้อกับลูกค้าในศูนย์ข้อมูลลูกค้า ด้วยชื่อ (สาขาเดียวกัน) ของเดือนที่เลือก */
-function leadCases(o) {
+function leadCases(o) { const f = leadCasesFull_(o); return isBooking_() ? bookingCases_(f) : f; }
+function leadCasesFull_(o) {
   o = o || {}; const m = str_(o.month, 7), pg = mainPage_(o.page_id);
   if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('เดือนไม่ถูกต้อง');
   const norm = function (x) { return str_(x, 120).toLowerCase().replace(/\s+/g, ' '); };
@@ -640,21 +641,21 @@ function leadCases(o) {
     if (str_(a.month) !== m) return; const p = mainPage_(a.page_id); if (pg && p !== pg) return;
     meta[p] = (meta[p] || 0) + num_(a.bookings);
   });
-  if (isBooking_()) {
-    // แอดมินรับจอง: รายชื่อเฉพาะของตัวเอง ของคนอื่นเหลือแค่ยอดจองรวมต่อสาขา คำสั่งซื้อที่หาแชตไม่เจอเหลือแค่จำนวน
+  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta };
+}
+// แอดมินรับจอง: รายชื่อเฉพาะของตัวเอง ของคนอื่นเหลือแค่ยอดจองรวมต่อสาขา คำสั่งซื้อที่หาแชตไม่เจอเหลือแค่จำนวน
+function bookingCases_(f) {
     const others = {}, lost = { n: 0, ppl: 0 };
-    orders.forEach(function (o) {
+    f.orders.forEach(function (o) {
       if (isMine_(o.owner)) return;
       if (!PAID_RE_.test(o.status)) return;
       if (!o.owner) { lost.n++; lost.ppl += o.amount; return; }
       if (!o.conv) return;
       const k = o.page_id + '|' + o.src; others[k] = (others[k] || 0) + o.amount;
     });
-    return { orders: orders.filter(function (o) { return isMine_(o.owner); }), noOrder: noOrder.filter(function (l) { return isMine_(l.owner); }),
+    return { orders: f.orders.filter(function (o) { return isMine_(o.owner); }), noOrder: f.noOrder.filter(function (l) { return isMine_(l.owner); }),
       others: Object.keys(others).map(function (k) { const p = k.split('|'); return { page_id: p[0], src: p[1], ppl: others[k] }; }),
-      lost: lost, info: info, named: Object.keys(named), me: CURRENT_.owner, meta: meta };
-  }
-  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta };
+      lost: lost, info: f.info, named: f.named, me: CURRENT_.owner, meta: f.meta };
 }
 
 // ---------------- ดึงผลแอดจาก Meta (ทาง B) ----------------
@@ -939,6 +940,7 @@ function nightlySync() {
     try { refreshThumbs(); } catch (e) {}
     try { closeOldUploads_(); } catch (e) {}
     bumpVer_();
+    try { warmCache(); } catch (e) {}
   }
 }
 function backfill90() { syncMeta(90); }
@@ -977,10 +979,12 @@ function hourlyPosts() {
   try { if (Object.keys(processIgQueue_() || {}).length) bumpVer_(); } catch (e) { Logger.log('IG queue: ' + e); }
   const h = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H'));
   // ทุก 15 นาทีเฉพาะ 07:00–22:59 (กลางคืนไม่มีคนโพสต์ และประหยัดโควตาเวลารันของ Google 90 นาที/วัน)
-  if (h < 7 || h >= 23) return;
-  const r = importPosts(fmtDate_(new Date(Date.now() - 86400000)));
-  if (r && (r.added || r.thumbs || r.linked)) bumpVer_();
-  try { if (fillPendingThumbs_().some(function (x) { return x.ok; })) bumpVer_(); } catch (e) {}
+  if (h >= 7 && h < 23) {
+    const r = importPosts(fmtDate_(new Date(Date.now() - 86400000)));
+    if (r && (r.added || r.thumbs || r.linked)) bumpVer_();
+    try { if (fillPendingThumbs_().some(function (x) { return x.ok; })) bumpVer_(); } catch (e) {}
+  }
+  warmCache();
 }
 function installNightlySync() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
@@ -1665,16 +1669,45 @@ function cachePut_(key, val) {
 function runCached_(action, fn, args) {
   if (CACHED_API_.indexOf(action) < 0) {
     const out = fn.apply(null, args);
-    if (READ_API_.indexOf(action) < 0) bumpVer_();
+    if (READ_API_.indexOf(action) < 0) { bumpVer_(); scheduleWarm_(); }
     return out;
   }
-  // ผลของแอดมินรับจองต่างกันตามชื่อแอดมิน ทีมอื่นเห็นข้อมูลชุดเดียวกัน
-  const scope = isBooking_() ? 'b:' + str_(CURRENT_.owner) : 'all';
-  const key = cacheKey_([action, scope, dataVer_(), JSON.stringify(args)].join('|'));
+  // เก็บข้อมูลชุดเต็มชุดเดียว แอดมินรับจองกรองเอาเฉพาะของตัวเองจากชุดนั้น (เร็ว ไม่ต้องคำนวณใหม่ต่อคน)
+  const key = cacheKey_([action, 'all', dataVer_(), JSON.stringify(args)].join('|'));
   let out = cacheGet_(key);
-  if (out == null) { out = fn.apply(null, args); cachePut_(key, out); }
+  if (out == null) { out = FULL_API_[action].apply(null, args); cachePut_(key, out); }
+  if (isBooking_()) out = action === 'bootstrap' ? bootstrapBooking_(out) : action === 'leadCases' ? bookingCases_(out) : out;
   if (action === 'bootstrap' && out) out.me = CURRENT_;
   return out;
+}
+const FULL_API_ = { bootstrap: function (a) { return bootstrapFull_(a); }, leadCases: function (a) { return leadCasesFull_(a); }, adReport: function () { return adReport.apply(null, arguments); } };
+
+/** เตรียมข้อมูลหน้าแรกไว้ล่วงหน้าในแคช (ข้อมูลหลัก + ยอดจองเดือนนี้ + ผลแอด) ใครเปิดเว็บก็ได้ทันที
+ *  รันหลังข้อมูลเปลี่ยน: ทุกรอบดึงโพสต์ 15 นาที, รอบกลางคืน และหลังมีคนบันทึก/นำเข้าข้อมูลประมาณ 1 นาที */
+function warmCache() {
+  const props = PropertiesService.getScriptProperties(), ver = dataVer_();
+  props.deleteProperty('WARM_PENDING');
+  try { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'warmCache') ScriptApp.deleteTrigger(t); }); } catch (e) {}
+  if (props.getProperty('WARM_VER') === ver) return;
+  const m = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM'), y = +m.slice(0, 4), mo = +m.slice(5, 7);
+  const d = new Date(y, mo - 1 - 13, 1), from = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+  const keep = CURRENT_; CURRENT_ = { name: 'ระบบ', team: 'admin' };
+  try {
+    // ต้องตรงกับที่หน้าเว็บเรียกทุกตัวอักษร (เป็นกุญแจแคช)
+    [['bootstrap', [from]], ['leadCases', [{ month: m, page_id: '' }]], ['adReport', ['', '', false]]].forEach(function (x) {
+      try { runCached_(x[0], null, x[1]); } catch (e) { Logger.log('warm ' + x[0] + ': ' + e); }
+    });
+  } finally { CURRENT_ = keep; }
+  if (dataVer_() === ver) props.setProperty('WARM_VER', ver);
+}
+// หลังมีคนบันทึกข้อมูล ตั้งให้เตรียมแคชใหม่อีก 1 นาที (รวมหลายครั้งที่บันทึกติดกันเป็นรอบเดียว)
+function scheduleWarm_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (Date.now() - Number(props.getProperty('WARM_PENDING') || 0) < 10 * 60000) return;
+    props.setProperty('WARM_PENDING', String(Date.now()));
+    ScriptApp.newTrigger('warmCache').timeBased().after(60000).create();
+  } catch (e) { Logger.log('scheduleWarm: ' + e); }
 }
 
 function doGet() {
