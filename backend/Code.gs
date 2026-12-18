@@ -82,7 +82,7 @@ const SH = {
   IGQueue:   ['id', 'batch', 'at', 'page_id', 'ig_id', 'kind', 'media', 'caption', 'code', 'by', 'status',
               'container', 'ig_media', 'permalink', 'error', 'tries', 'updated_at'],
   // ลูกค้าจากศูนย์ข้อมูลลูกค้า (Business Suite) ไม่เก็บชื่อ/เบอร์ key = รหัสที่เบราว์เซอร์สร้างจากชื่อ+เวลา
-  Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at', 'name'],
+  Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at', 'name', 'ad_ids', 'ad_hist', 'first_up'],
   // คำสั่งซื้อจากหน้า "คำสั่งซื้อ" ใน Business Suite (คัดลอกมาวาง) amount = จำนวนคนที่จอง (1 บาท = 1 คน)
   Orders:    ['order_id', 'page_id', 'name', 'created', 'month', 'status', 'amount', 'updated_at', 'lk_owner', 'lk_src', 'lk_at', 'lk_by']
 };
@@ -443,6 +443,28 @@ function importStats(rows) {
 }
 
 // ---------------- ศูนย์ข้อมูลลูกค้า (ยอดจองรายแอดมิน รวมออร์แกนิก) ----------------
+function adIdSet_(v) {
+  const out = [], seen = {};
+  String(v || '').split(/[^0-9]+/).forEach(function (x) { if (x.length >= 6 && !seen[x]) { seen[x] = 1; out.push(x); } });
+  return out.sort();
+}
+/** เวลาให้อยู่รูปแบบเดียวกัน yyyy-MM-dd HH:mm */
+function tm_(s) { return str_(s).replace('T', ' ').slice(0, 16); }
+function tmAdd_(s, days) {
+  const m = tm_(s).match(/^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?/); if (!m) return '';
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) + days * 864e5);
+  return d.toISOString().slice(0, 16).replace('T', ' ');
+}
+const AD_WINDOW_DAYS = 7;   // ทักผ่านแอดภายใน 7 วันก่อนสร้างคำสั่งซื้อ = จองจากแอด
+/** แหล่งที่มาของการจองครั้งนี้ (ไม่ใช่ของการทักครั้งแรก): ads / organic + วิธีที่ใช้ตัดสิน */
+function bookingSrc_(l, at) {
+  at = tm_(at); const from = tmAdd_(at, -AD_WINDOW_DAYS), created = tm_(l.created);
+  const hist = str_(l.ad_hist).split(';').filter(String);
+  if (hist.some(function (w) { const p = w.split('~'); return p[0] <= at && p[1] >= from; })) return { src: 'ads', how: 'ป้ายแอดใหม่ก่อนจอง' };
+  if (created <= at && created >= from) return { src: leadSrc_(l.source), how: 'ลูกค้าใหม่ ทักมาครั้งแรกก่อนจอง' };
+  if (str_(l.first_up) && tm_(l.first_up) <= at) return { src: 'organic', how: 'ไม่มีป้ายแอดใหม่ก่อนจอง' };
+  return { src: leadSrc_(l.source), how: 'ประมาณจากการทักครั้งแรก (ยังไม่มีไฟล์ก่อนวันจอง)' };
+}
 function leadSrc_(s) { s = str_(s); return /เสียค่า|paid/i.test(s) ? 'ads' : 'organic'; }
 /** รวมเป็น (เดือน, เพจ, แอดมิน, แหล่ง) → จำนวนลูกค้า, จองแล้ว */
 function leadsAgg_(fromMonth) {
@@ -476,24 +498,37 @@ function importLeads(o) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     let s = ss_().getSheetByName('Leads');
-    if (!s) { s = ss_().insertSheet('Leads'); s.getRange(1, 1, 1, SH.Leads.length).setValues([SH.Leads]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:J').setNumberFormat('@'); }
+    if (!s) { s = ss_().insertSheet('Leads'); s.getRange(1, 1, 1, SH.Leads.length).setValues([SH.Leads]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:O').setNumberFormat('@'); }
     const h = SH.Leads, n = s.getLastRow() - 1;
     s.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold');
     const all = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
     const idx = {}; all.forEach(function (r, i) { idx[str_(r[0])] = i; });
-    const now = now_(); let added = 0, changed = 0;
+    const now = now_(); let added = 0, changed = 0, touched = 0;
+    const cI = h.indexOf('ad_ids'), cH = h.indexOf('ad_hist'), cF = h.indexOf('first_up'), cU = h.indexOf('updated_at');
     rows.forEach(function (r) {
       const key = str_(r.k, 80); const created = str_(r.created, 16);
       if (!key || !/^\d{4}-\d{2}-\d{2}/.test(created)) return;
+      const ids = adIdSet_(r.ad_ids || r.ad_id);
       const row = toRow_('Leads', { key: key, page_id: pid, created: created, month: created.slice(0, 7), source: str_(r.source, 40),
         channel: str_(r.channel, 40), stage: str_(r.stage, 60), conv: r.conv ? 1 : 0, owner: str_(r.owner, 60) || 'Unassigned',
-        ad_id: str_(r.ad_id, 30).replace(/\D/g, ''), updated_at: now, name: str_(r.name, 120) });
-      if (idx[key] === undefined) { idx[key] = all.length; all.push(row); added++; }
-      else { const old = all[idx[key]]; if ([4, 6, 7, 8].some(function (j) { return String(old[j]) !== String(row[j]); })) changed++; all[idx[key]] = row; }
+        ad_id: ids[0] || '', updated_at: now, name: str_(r.name, 120), ad_ids: ids.join(','), ad_hist: '', first_up: now });
+      if (idx[key] === undefined) { idx[key] = all.length; all.push(row); added++; return; }
+      const old = all[idx[key]];
+      if ([4, 6, 7, 8].some(function (j) { return String(old[j]) !== String(row[j]); })) changed++;
+      // ป้าย ad_id ที่เพิ่มขึ้นจากไฟล์ก่อน = ลูกค้ากลับมาทักผ่านแอดในช่วง (อัปโหลดครั้งก่อน, ครั้งนี้]
+      const oldIds = str_(old[cI], 4000), hist = str_(old[cH], 1000).split(';').filter(String);
+      row[cF] = str_(old[cF]) || now;
+      if (oldIds || str_(old[cF])) {
+        const had = {}; adIdSet_(oldIds).forEach(function (x) { had[x] = 1; });
+        if (ids.some(function (x) { return !had[x]; })) { hist.push(tm_(str_(old[cU]) || str_(old[cF])) + '~' + tm_(now)); touched++; }
+        if (oldIds && !ids.length) row[cI] = oldIds;   // ไฟล์นี้ไม่มีคอลัมน์ป้าย ไม่ล้างของเดิม
+      }
+      row[cH] = hist.slice(-10).join(';');
+      all[idx[key]] = row;
     });
     if (all.length) s.getRange(2, 1, all.length, h.length).setNumberFormat('@').setValues(all);
-    log_(CURRENT_.name, 'นำเข้าศูนย์ข้อมูลลูกค้า', { page_id: pid, added: added, changed: changed });
-    return { page_id: pid, how: how, added: added, changed: changed, total: rows.length };
+    log_(CURRENT_.name, 'นำเข้าศูนย์ข้อมูลลูกค้า', { page_id: pid, added: added, changed: changed, ad_touch: touched });
+    return { page_id: pid, how: how, added: added, changed: changed, touched: touched, total: rows.length };
   } finally { lock.releaseLock(); }
 }
 
@@ -555,7 +590,7 @@ function leadCases(o) {
   const leads = allLeads.filter(function (l) { return (!pg || str_(l.page_id) === pg) && str_(l.name); });
   const byName = {};
   leads.forEach(function (l) { const k = str_(l.page_id) + '|' + norm(l.name); (byName[k] = byName[k] || []).push(l); });
-  const used = {}, orders = [], toLock = [];
+  const used = {}, orders = [], toLock = [], srcFill = [];
   os.filter(function (x) { return str_(x.month) === m && (!pg || str_(x.page_id) === pg); }).forEach(function (x) {
     const cands = byName[str_(x.page_id) + '|' + norm(x.name)] || [], at = str_(x.created);
     // ลูกค้าที่ทักมาก่อนสร้างคำสั่งซื้อ และใกล้ที่สุด
@@ -569,19 +604,27 @@ function leadCases(o) {
     if (!best && cands.length) best = cands.filter(isConv)[0] || cands[0];
     if (best) used[str_(best.key)] = 1;
     const o = { id: str_(x.order_id), page_id: str_(x.page_id), name: str_(x.name), at: at, status: str_(x.status), amount: num_(x.amount),
-      owner: best ? str_(best.owner) : '', src: best ? leadSrc_(best.source) : '', lead_at: best ? str_(best.created) : '', stage: best ? str_(best.stage) : '',
+      owner: best ? str_(best.owner) : '', src: '', src_how: '', lead_at: best ? str_(best.created) : '', stage: best ? str_(best.stage) : '',
       conv: best ? isConv(best) : false, locked: false };
+    // ที่มาจะแน่นอนเมื่ออัปโหลดไฟล์หลังเวลาจองแล้ว (ถึงจะเห็นป้ายแอดที่เพิ่มก่อนจอง) ก่อนหน้านั้นยังไม่ล็อกที่มา
+    let srcSure = false;
+    if (best) { const b = bookingSrc_(best, at); o.src = b.src; o.src_how = b.how; srcSure = tm_(best.updated_at) >= tm_(at); }
     // ล็อก: ครั้งแรกที่คำสั่งซื้อนับเป็นยอดจอง จำแอดมินและที่มาไว้ เปลี่ยนแอดมิน/ระยะในแชตทีหลังยอดเดิมไม่ย้ายไม่หาย
-    if (str_(x.lk_owner)) { o.owner = str_(x.lk_owner); o.src = str_(x.lk_src) || o.src; o.conv = true; o.locked = true; o.lk_by = str_(x.lk_by); }
-    else if (PAID_RE_.test(o.status) && o.owner && o.conv) toLock.push([x._row, o.owner, o.src]);
+    if (str_(x.lk_owner)) {
+      o.owner = str_(x.lk_owner); o.conv = true; o.locked = true; o.lk_by = str_(x.lk_by);
+      if (str_(x.lk_src)) { o.src = str_(x.lk_src); o.src_how = 'ล็อกไว้ตอนนับยอด'; }
+      else if (srcSure && o.src) srcFill.push([x._row, o.src]);
+    }
+    else if (PAID_RE_.test(o.status) && o.owner && o.conv) toLock.push([x._row, o.owner, srcSure ? o.src : '']);
     orders.push(o);
   });
-  if (toLock.length) {
+  if (toLock.length || srcFill.length) {
     const lk = LockService.getScriptLock(); lk.waitLock(20000);
     try {
       const s = sheet_('Orders'), c = SH.Orders.indexOf('lk_owner') + 1, t = now_();
       ensureHeaders_('Orders');
       toLock.forEach(function (a) { s.getRange(a[0], c, 1, 4).setNumberFormat('@').setValues([[a[1], a[2], t, 'ระบบ']]); });
+      srcFill.forEach(function (a) { s.getRange(a[0], c + 1, 1, 1).setNumberFormat('@').setValues([[a[1]]]); });
     } finally { lk.releaseLock(); }
   }
   const noOrder = leads.filter(function (l) {
@@ -591,6 +634,12 @@ function leadCases(o) {
   const info = {};
   os.forEach(function (x) { const p = str_(x.page_id), i = info[p] || (info[p] = { n: 0, last: '' }); i.n++; if (str_(x.created) > i.last) i.last = str_(x.created); });
   const named = {}; allLeads.forEach(function (l) { if (str_(l.name)) named[str_(l.page_id)] = 1; });
+  // ยอดจองจากแอดที่ Meta นับเอง (มูลค่าการซื้อ 1 บาท = 1 คน) ไว้เทียบ
+  const meta = {};
+  if (ss_().getSheetByName('AdStats')) rows_('AdStats').forEach(function (a) {
+    if (str_(a.month) !== m) return; const p = mainPage_(a.page_id); if (pg && p !== pg) return;
+    meta[p] = (meta[p] || 0) + num_(a.bookings);
+  });
   if (isBooking_()) {
     // แอดมินรับจอง: รายชื่อเฉพาะของตัวเอง ของคนอื่นเหลือแค่ยอดจองรวมต่อสาขา คำสั่งซื้อที่หาแชตไม่เจอเหลือแค่จำนวน
     const others = {}, lost = { n: 0, ppl: 0 };
@@ -603,9 +652,9 @@ function leadCases(o) {
     });
     return { orders: orders.filter(function (o) { return isMine_(o.owner); }), noOrder: noOrder.filter(function (l) { return isMine_(l.owner); }),
       others: Object.keys(others).map(function (k) { const p = k.split('|'); return { page_id: p[0], src: p[1], ppl: others[k] }; }),
-      lost: lost, info: info, named: Object.keys(named), me: CURRENT_.owner };
+      lost: lost, info: info, named: Object.keys(named), me: CURRENT_.owner, meta: meta };
   }
-  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named) };
+  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta };
 }
 
 // ---------------- ดึงผลแอดจาก Meta (ทาง B) ----------------
