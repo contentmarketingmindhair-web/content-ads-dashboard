@@ -990,40 +990,59 @@ function thumbFolder_() {
   p.setProperty('THUMB_FOLDER_ID', f.getId());
   return f;
 }
-/** ดาวน์โหลดรูปจากลิงก์ เก็บลง Drive แล้วคืนลิงก์ถาวร (ดึงไม่ได้คืน '') */
-function saveImg_(url, name, folder) {
-  if (!/^https:/.test(str_(url))) return '';
-  const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
-  if (r.getResponseCode() !== 200) return '';
-  const b = r.getBlob(), ct = String(b.getContentType() || '');
+/** เก็บรูปจากผลดาวน์โหลดลง Drive แล้วคืนลิงก์ถาวร (ไม่ใช่รูปคืน '') */
+function saveImgBlob_(res, name, folder) {
+  if (!res || res.getResponseCode() !== 200) return '';
+  const b = res.getBlob(), ct = String(b.getContentType() || '');
   if (!/^image\//.test(ct) || b.getBytes().length < 200) return '';
   const f = folder.createFile(b.setName(name + (/png/.test(ct) ? '.png' : '.jpg')));
-  f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   return 'https://lh3.googleusercontent.com/d/' + f.getId() + '=w480';
 }
-/** ไล่เก็บรูปของคอนเทนต์ (แท็บ Contents) และโพสต์ที่ยิงแอด (แท็บ Posts) ที่ยังไม่ได้เก็บ จนครบเวลาที่ให้ */
+/** ไล่เก็บรูปของคอนเทนต์ (แท็บ Contents) และโพสต์ที่ยิงแอด (แท็บ Posts) ที่ยังไม่ได้เก็บ จนครบเวลาที่ให้
+ *  ดาวน์โหลดทีละ 10 รูปพร้อมกัน ไฟล์ได้สิทธิ์ "ทุกคนที่มีลิงก์ดูได้" จากโฟลเดอร์ (ตั้งครั้งเดียว) */
 function cacheThumbs_(budget) {
-  const t0 = Date.now(), lim = budget || 240000, folder = thumbFolder_(), toks = {};
-  let saved = 0, failed = 0;
-  const fresh = function (postId) {
-    const pid = postId.split('_')[0];
-    try { const tk = toks[pid] || (toks[pid] = pageToken_(pid)); return graph_(postId, { fields: 'full_picture' }, tk).full_picture || ''; } catch (e) { return ''; }
-  };
-  const run = function (sheetName, col, idCol, s) {
-    const H = SH[sheetName], ci = H.indexOf(col) + 1;
-    const all = rows_(sheetName).filter(function (x) { return (str_(x[col]) || str_(x[idCol])) && !isCachedImg_(x[col]); })
-      .sort(function (a, b) { return a._row < b._row ? 1 : -1; });   // ใหม่ก่อน
-    for (let i = 0; i < all.length && Date.now() - t0 < lim; i++) {
-      const x = all[i], id = str_(x[idCol]).replace(/[^\w-]/g, '') || ('row' + x._row);
-      let u = '';
-      try { u = saveImg_(str_(x[col]), id, folder); } catch (e) {}
-      if (!u && /_/.test(str_(x[idCol])) && Date.now() - t0 < lim) { try { u = saveImg_(fresh(str_(x[idCol])), id, folder); } catch (e) {} }
-      if (u) { s.getRange(x._row, ci).setValue(u); saved++; } else failed++;
-    }
-  };
-  run('Contents', 'thumb', 'post_id', sheet_('Contents'));
-  if (Date.now() - t0 < lim) run('Posts', 'picture', 'story_id', postsSheet_());
-  return { saved: saved, failed: failed, ms: Date.now() - t0 };
+  // กันรันซ้อนกัน (ไม่ใช้ script lock เพราะจะขวางการบันทึกของผู้ใช้นานหลายนาที)
+  const pr = PropertiesService.getScriptProperties(), busy = Number(pr.getProperty('THUMB_RUN') || 0);
+  if (busy && Date.now() - busy < 6 * 60000) return { saved: 0, failed: 0, busy: true };
+  pr.setProperty('THUMB_RUN', String(Date.now()));
+  try {
+    const t0 = Date.now(), lim = budget || 240000, folder = thumbFolder_(), toks = {};
+    if (folder.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    let saved = 0, failed = 0;
+    const fresh = function (postId) {
+      const pid = postId.split('_')[0];
+      try { const tk = toks[pid] || (toks[pid] = pageToken_(pid)); return graph_(postId, { fields: 'full_picture' }, tk).full_picture || ''; } catch (e) { return ''; }
+    };
+    const fetchAll = function (urls) {
+      const reqs = urls.map(function (u) { return { url: u, muteHttpExceptions: true, followRedirects: true }; });
+      try { return UrlFetchApp.fetchAll(reqs); } catch (e) { return urls.map(function () { return null; }); }
+    };
+    const run = function (sheetName, col, idCol, s) {
+      const ci = SH[sheetName].indexOf(col) + 1;
+      const all = rows_(sheetName).filter(function (x) { return (str_(x[col]) || /_/.test(str_(x[idCol]))) && !isCachedImg_(x[col]); })
+        .sort(function (a, b) { return b._row - a._row; });   // ใหม่ก่อน
+      for (let i = 0; i < all.length && Date.now() - t0 < lim; i += 10) {
+        const part = all.slice(i, i + 10);
+        const url = part.map(function (x) { return /^https:/.test(str_(x[col])) ? str_(x[col]) : ''; });
+        const got = part.map(function () { return ''; });
+        const name = function (x) { return str_(x[idCol]).replace(/[^\w-]/g, '') || ('row' + x._row); };
+        const try1 = part.map(function (x, j) { return j; }).filter(function (j) { return url[j]; });
+        const r1 = try1.length ? fetchAll(try1.map(function (j) { return url[j]; })) : [];
+        try1.forEach(function (j, k) { try { got[j] = saveImgBlob_(r1[k], name(part[j]), folder); } catch (e) {} });
+        // ลิงก์เดิมหมดอายุ: ขอรูปใหม่จาก Facebook
+        const try2 = part.map(function (x, j) { return j; }).filter(function (j) { return !got[j] && /_/.test(str_(part[j][idCol])); });
+        const u2 = try2.map(function (j) { return fresh(str_(part[j][idCol])); });
+        const ok2 = try2.filter(function (j, k) { return /^https:/.test(u2[k]); }), uu2 = u2.filter(function (u) { return /^https:/.test(u); });
+        const r2 = ok2.length ? fetchAll(uu2) : [];
+        ok2.forEach(function (j, k) { try { got[j] = saveImgBlob_(r2[k], name(part[j]), folder); } catch (e) {} });
+        part.forEach(function (x, j) { if (got[j]) { s.getRange(x._row, ci).setValue(got[j]); saved++; } else failed++; });
+        SpreadsheetApp.flush();
+      }
+    };
+    run('Contents', 'thumb', 'post_id', sheet_('Contents'));
+    if (Date.now() - t0 < lim) run('Posts', 'picture', 'story_id', postsSheet_());
+    return { saved: saved, failed: failed, ms: Date.now() - t0 };
+  } finally { pr.deleteProperty('THUMB_RUN'); }
 }
 /** เรียกเองจากตัวแก้ไข: เก็บรูปเก่าทั้งหมด (รันซ้ำได้จนกว่าจะขึ้นว่า saved: 0) */
 function cacheThumbs() { const r = cacheThumbs_(300000); if (r.saved) bumpVer_(); Logger.log(JSON.stringify(r)); return r; }
