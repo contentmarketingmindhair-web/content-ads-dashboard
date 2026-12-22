@@ -84,7 +84,9 @@ const SH = {
   // ลูกค้าจากศูนย์ข้อมูลลูกค้า (Business Suite) ไม่เก็บชื่อ/เบอร์ key = รหัสที่เบราว์เซอร์สร้างจากชื่อ+เวลา
   Leads:     ['key', 'page_id', 'created', 'month', 'source', 'channel', 'stage', 'conv', 'owner', 'ad_id', 'updated_at', 'name', 'ad_ids', 'ad_hist', 'first_up'],
   // คำสั่งซื้อจากหน้า "คำสั่งซื้อ" ใน Business Suite (คัดลอกมาวาง) amount = จำนวนคนที่จอง (1 บาท = 1 คน)
-  Orders:    ['order_id', 'page_id', 'name', 'created', 'month', 'status', 'amount', 'updated_at', 'lk_owner', 'lk_src', 'lk_at', 'lk_by']
+  Orders:    ['order_id', 'page_id', 'name', 'created', 'month', 'status', 'amount', 'updated_at', 'lk_owner', 'lk_src', 'lk_at', 'lk_by'],
+  // หลักฐานการจอง: คำสั่งซื้อที่หาแชตไม่เจอ (เช่นลูกค้าทักจาก IG/LINE) แอดมินแนบรูปแชตจองมา ผู้อนุมัติกดยืนยันจึงนับเป็นยอดของแอดมินคนนั้น
+  Claims:    ['claim_id', 'order_id', 'page_id', 'month', 'owner', 'by', 'src', 'note', 'files', 'status', 'created_at', 'decided_by', 'decided_at']
 };
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -241,7 +243,7 @@ function matcher_(contents) {
   };
 }
 
-const BOOKING_API_ = ['me', 'bootstrap', 'leadCases'];
+const BOOKING_API_ = ['me', 'bootstrap', 'leadCases', 'claimOrder', 'decideClaim', 'claimImage'];
 const OTHERS_ = 'อื่นๆ';
 const normOwner_ = function (x) { return str_(x, 120).toLowerCase().replace(/\s+/g, ' '); };
 function isBooking_() { return !!(CURRENT_ && CURRENT_.team === 'booking'); }
@@ -585,6 +587,112 @@ function setOrderOwner(o) {
     return { order_id: id, owner: owner };
   } finally { lk.releaseLock(); }
 }
+// ---------------- หลักฐานการจอง ----------------
+/** ผู้อนุมัติหลักฐาน: หัวหน้าฝ่ายการตลาด (admin) เท่านั้น เพิ่มคนได้ที่ Script Property CLAIM_APPROVERS (คั่นด้วย , ตรงกับช่อง name ในแท็บ PIN) */
+const DEFAULT_CLAIM_APPROVERS = '';
+function isApprover_() {
+  if (!CURRENT_) return false;
+  if (CURRENT_.team === 'admin') return true;
+  const v = PropertiesService.getScriptProperties().getProperty('CLAIM_APPROVERS');
+  return String(v == null ? DEFAULT_CLAIM_APPROVERS : v).split(',').map(function (x) { return x.trim(); }).filter(String).indexOf(CURRENT_.name) >= 0;
+}
+function claimsSheet_() {
+  let s = ss_().getSheetByName('Claims');
+  if (!s) {
+    s = ss_().insertSheet('Claims');
+    s.getRange('A:M').setNumberFormat('@');
+    s.getRange(1, 1, 1, SH.Claims.length).setValues([SH.Claims]).setFontWeight('bold'); s.setFrozenRows(1);
+  }
+  return s;
+}
+function evidenceFolder_() {
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('EVIDENCE_FOLDER_ID');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const f = DriveApp.createFolder('WebMarketing – หลักฐานการจอง');
+  p.setProperty('EVIDENCE_FOLDER_ID', f.getId());
+  return f;
+}
+function claimOut_(c) {
+  return { claim_id: str_(c.claim_id), order_id: str_(c.order_id), page_id: str_(c.page_id), month: str_(c.month), owner: str_(c.owner), by: str_(c.by),
+    src: str_(c.src), note: str_(c.note, 500), files: (function () { try { return JSON.parse(str_(c.files, 2000) || '[]').length; } catch (e) { return 0; } })(),
+    status: str_(c.status), created_at: str_(c.created_at), decided_by: str_(c.decided_by), decided_at: str_(c.decided_at) };
+}
+/** หลักฐานของเดือน (ล่าสุดต่อคำสั่งซื้อ) */
+function claimsOfMonth_(m, pg) {
+  if (!ss_().getSheetByName('Claims')) return [];
+  const last = {};
+  rows_('Claims').forEach(function (c) { if (str_(c.month) === m && (!pg || str_(c.page_id) === pg)) last[str_(c.order_id)] = c; });
+  return Object.keys(last).map(function (k) { return claimOut_(last[k]); });
+}
+/** แอดมินรับจองส่งหลักฐานว่าคำสั่งซื้อที่หาแชตไม่เจอเป็นลูกค้าของตัวเอง: o = { order_id, src: 'ads'|'organic'|'', note, images: [base64 JPEG] } */
+function claimOrder(o) {
+  o = o || {};
+  const id = str_(o.order_id, 30).replace(/\D/g, ''), imgs = (o.images || []).slice(0, 5);
+  if (!id) throw new Error('ไม่พบเลขคำสั่งซื้อ');
+  if (!imgs.length) throw new Error('แนบรูปหลักฐานอย่างน้อย 1 รูป');
+  const src = ['ads', 'organic'].indexOf(str_(o.src)) >= 0 ? str_(o.src) : '';
+  const lk = LockService.getScriptLock(); lk.waitLock(20000);
+  try {
+    const r = rows_('Orders').filter(function (x) { return str_(x.order_id) === id; })[0];
+    if (!r) throw new Error('ไม่พบคำสั่งซื้อ #' + id);
+    if (str_(r.lk_owner)) throw new Error('คำสั่งซื้อนี้มีแอดมินเจ้าของแล้ว');
+    claimsSheet_();
+    const prev = rows_('Claims').filter(function (c) { return str_(c.order_id) === id; }).pop();
+    if (prev && ['pending', 'approved'].indexOf(str_(prev.status)) >= 0) throw new Error('คำสั่งซื้อนี้มีคนส่งหลักฐานแล้ว (' + str_(prev.owner) + ') รอผู้อนุมัติตรวจ');
+    const folder = evidenceFolder_(), cid = 'K' + Date.now().toString(36);
+    const files = imgs.map(function (b64, i) {
+      const bytes = Utilities.base64Decode(String(b64).replace(/^data:[^,]*,/, ''));
+      if (bytes.length > 3 * 1024 * 1024) throw new Error('รูปใหญ่เกินไป');
+      return folder.createFile(Utilities.newBlob(bytes, 'image/jpeg', cid + '_' + (i + 1) + '.jpg')).getId();
+    });
+    claimsSheet_().appendRow(toRow_('Claims', { claim_id: cid, order_id: id, page_id: str_(r.page_id), month: str_(r.month), owner: CURRENT_.owner || CURRENT_.name,
+      by: CURRENT_.name, src: src, note: str_(o.note, 500), files: JSON.stringify(files), status: 'pending', created_at: now_() }));
+    log_(CURRENT_.name, 'ส่งหลักฐานการจอง', { claim_id: cid, order_id: id });
+    return { claim_id: cid };
+  } finally { lk.releaseLock(); }
+}
+/** ผู้อนุมัติ: action = approve (นับเป็นยอดของแอดมินที่ส่ง) | reject (ไม่อนุมัติ) | undo (ยกเลิกการตัดสิน กลับไปรออนุมัติ) */
+function decideClaim(o) {
+  o = o || {};
+  if (!isApprover_()) throw new Error('ไม่มีสิทธิ์อนุมัติหลักฐาน');
+  const cid = str_(o.claim_id, 30), act = str_(o.action);
+  if (['approve', 'reject', 'undo'].indexOf(act) < 0) throw new Error('คำสั่งไม่ถูกต้อง');
+  claimsSheet_();
+  const lk = LockService.getScriptLock(); lk.waitLock(20000);
+  try {
+    const c = rows_('Claims').filter(function (x) { return str_(x.claim_id) === cid; })[0];
+    if (!c) throw new Error('ไม่พบหลักฐานนี้');
+    const st = str_(c.status);
+    if ((act === 'approve' || act === 'reject') && st !== 'pending') throw new Error('หลักฐานนี้ตัดสินไปแล้ว กด "ยกเลิก" ก่อนถ้าต้องการเปลี่ยน');
+    if (act === 'undo' && st === 'pending') throw new Error('หลักฐานนี้ยังรออนุมัติอยู่');
+    const ord = rows_('Orders').filter(function (x) { return str_(x.order_id) === str_(c.order_id); })[0];
+    if (!ord) throw new Error('ไม่พบคำสั่งซื้อ #' + str_(c.order_id));
+    const oc = SH.Orders.indexOf('lk_owner') + 1, os = sheet_('Orders');
+    if (act === 'approve') {
+      if (str_(ord.lk_owner) && str_(ord.lk_owner) !== str_(c.owner)) throw new Error('คำสั่งซื้อนี้ล็อกเป็นของ ' + str_(ord.lk_owner) + ' แล้ว');
+      os.getRange(ord._row, oc, 1, 4).setNumberFormat('@').setValues([[str_(c.owner), str_(c.src), now_(), 'หลักฐาน:' + CURRENT_.name]]);
+    } else if (act === 'undo' && st === 'approved') {
+      // ปลดล็อกเฉพาะที่ล็อกจากหลักฐานนี้ (ถ้าหัวหน้าเปลี่ยนแอดมินเองแล้ว ไม่แตะ)
+      if (str_(ord.lk_owner) === str_(c.owner) && /^หลักฐาน:/.test(str_(ord.lk_by))) os.getRange(ord._row, oc, 1, 4).setValues([['', '', '', '']]);
+    }
+    const next = act === 'approve' ? 'approved' : act === 'reject' ? 'rejected' : 'pending';
+    const sc = SH.Claims.indexOf('status') + 1;
+    claimsSheet_().getRange(c._row, sc, 1, 1).setValue(next);
+    claimsSheet_().getRange(c._row, SH.Claims.indexOf('decided_by') + 1, 1, 2).setNumberFormat('@').setValues([act === 'undo' ? ['', ''] : [CURRENT_.name, now_()]]);
+    log_(CURRENT_.name, 'ตัดสินหลักฐานการจอง', { claim_id: cid, order_id: str_(c.order_id), action: act });
+    return { claim_id: cid, status: next };
+  } finally { lk.releaseLock(); }
+}
+/** รูปหลักฐาน (ส่งเป็น data URL) ดูได้เฉพาะผู้อนุมัติ และแอดมินที่ส่งเอง */
+function claimImage(o) {
+  o = o || {};
+  claimsSheet_();
+  const c = rows_('Claims').filter(function (x) { return str_(x.claim_id) === str_(o.claim_id, 30); })[0];
+  if (!c) throw new Error('ไม่พบหลักฐานนี้');
+  if (!isApprover_() && str_(c.by) !== CURRENT_.name) throw new Error('ไม่มีสิทธิ์ดูรูปนี้');
+  let ids = []; try { ids = JSON.parse(str_(c.files, 2000) || '[]'); } catch (e) {}
+  return ids.map(function (id) { const b = DriveApp.getFileById(id).getBlob(); return 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes()); });
+}
 /** จับคู่คำสั่งซื้อกับลูกค้าในศูนย์ข้อมูลลูกค้า ด้วยชื่อ (สาขาเดียวกัน) ของเดือนที่เลือก */
 function leadCases(o) { const f = leadCasesFull_(o); return isBooking_() ? bookingCases_(f) : f; }
 function leadCasesFull_(o) {
@@ -646,7 +754,12 @@ function leadCasesFull_(o) {
     if (str_(a.month) !== m) return; const p = mainPage_(a.page_id); if (pg && p !== pg) return;
     meta[p] = (meta[p] || 0) + num_(a.bookings);
   });
-  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta };
+  // หลักฐานการจองของเดือนนี้ (ล่าสุดต่อคำสั่งซื้อ)
+  const claims = claimsOfMonth_(m, pg), cBy = {};
+  claims.forEach(function (c) { cBy[c.order_id] = c; });
+  orders.forEach(function (o) { if (cBy[o.id]) o.claim = cBy[o.id]; });
+  claims.forEach(function (c) { const o = orders.filter(function (x) { return x.id === c.order_id; })[0]; if (o) { c.name = o.name; c.amount = o.amount; c.at = o.at; } });
+  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta, claims: claims };
 }
 // แอดมินรับจอง: รายชื่อเฉพาะของตัวเอง ของคนอื่นเหลือแค่ยอดจองรวมต่อสาขา คำสั่งซื้อที่หาแชตไม่เจอเหลือแค่จำนวน
 function bookingCases_(f) {
@@ -658,9 +771,14 @@ function bookingCases_(f) {
       if (!o.conv) return;
       const k = o.page_id + '|' + o.src; others[k] = (others[k] || 0) + o.amount;
     });
+    // คำสั่งซื้อที่หาแชตไม่เจอ: แอดมินทุกคนเห็นรายชื่อ (ดูอย่างเดียว) เพื่อส่งหลักฐานว่าเป็นลูกค้าของตัวเอง
+    const lostList = f.orders.filter(function (o) { return !o.owner && PAID_RE_.test(o.status); })
+      .map(function (o) { return { id: o.id, page_id: o.page_id, name: o.name, at: o.at, status: o.status, amount: o.amount, claim: o.claim || null }; });
+    const appr = isApprover_();
     return { orders: f.orders.filter(function (o) { return isMine_(o.owner); }), noOrder: f.noOrder.filter(function (l) { return isMine_(l.owner); }),
       others: Object.keys(others).map(function (k) { const p = k.split('|'); return { page_id: p[0], src: p[1], ppl: others[k] }; }),
-      lost: lost, info: f.info, named: f.named, me: CURRENT_.owner, meta: f.meta };
+      lost: lost, lostList: lostList, info: f.info, named: f.named, me: CURRENT_.owner, meta: f.meta,
+      claims: (f.claims || []).filter(function (c) { return appr || isMine_(c.owner); }) };
 }
 
 // ---------------- ดึงผลแอดจาก Meta (ทาง B) ----------------
@@ -1664,6 +1782,9 @@ const API_ = {
   importOrders:   { teams: null, fn: importOrders },
   leadCases:      { teams: null, fn: leadCases },
   setOrderOwner:  { teams: ['__admin_only'], fn: setOrderOwner },
+  claimOrder:     { teams: ['booking'], fn: claimOrder },
+  decideClaim:    { teams: null, fn: decideClaim },
+  claimImage:     { teams: null, fn: claimImage },
   syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
   importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } },
   adReport:       { teams: null, fn: function (f, t, posted) { return adReport(f, t, !!posted); } },
@@ -1698,6 +1819,7 @@ function doPost(e) {
       const a = API_[req.action];
       if (!a) throw new Error('ไม่รู้จักคำสั่ง ' + req.action);
       CURRENT_ = auth_(req.pin);
+      CURRENT_.approver = isApprover_();
       need_(CURRENT_, a.teams);
       // แอดมินรับจอง (booking) ใช้ได้เฉพาะเมนูแอดมินรับจองและต้องแก้ไข
       if (CURRENT_.team === 'booking' && BOOKING_API_.indexOf(req.action) < 0) throw new Error('ไม่มีสิทธิ์ทำรายการนี้');
@@ -1713,7 +1835,7 @@ function doPost(e) {
 // คำสั่งอ่านอย่างเดียวที่ช้า (อ่านชีตทั้งแผ่น) เก็บผลไว้ในแคช 6 ชม. ใช้ซ้ำจนกว่าข้อมูลจะเปลี่ยน
 // ทุกคำสั่งที่เขียนข้อมูล, รอบดึงข้อมูลอัตโนมัติ และการแก้ชีตเอง (onEdit) จะเปลี่ยนเลขเวอร์ชัน แคชเก่าจึงไม่ถูกใช้อีก
 const CACHED_API_ = ['bootstrap', 'leadCases', 'adReport'];
-const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts'];
+const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'claimImage'];
 function dataVer_() { return PropertiesService.getScriptProperties().getProperty('DATA_VER') || '0'; }
 function bumpVer_() { try { PropertiesService.getScriptProperties().setProperty('DATA_VER', String(Date.now())); } catch (e) {} }
 function onEdit() { bumpVer_(); }

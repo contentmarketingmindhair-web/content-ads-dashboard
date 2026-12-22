@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797580487">
+<link rel="stylesheet" href="style.css?v=1797914721">
 </head>
 <body>
 <header><div class="wrap">
@@ -331,7 +331,20 @@
   <span class="err" id="bMsg" role="status"></span>
 </form></dialog>
 
+<dialog id="kDlg"><form method="dialog" id="kForm">
+  <h3>ส่งหลักฐานการจอง</h3>
+  <span class="mute" id="kSub"></span>
+  <label>รูปแชตที่ลูกค้าจอง (สูงสุด 5 รูป)<input type="file" id="kFiles" accept="image/*" multiple></label>
+  <label>ลูกค้ามาจาก<select id="kSrc"><option value="">ไม่แน่ใจ</option><option value="ads">แอด</option><option value="organic">ทักมาเอง</option></select></label>
+  <label>หมายเหตุ<textarea id="kNote" placeholder="เช่น ลูกค้าทักมาทาง IG แล้วจองใน LINE"></textarea></label>
+  <div class="acts">
+    <button type="button" id="kClose">ปิด</button>
+    <button class="pri" id="kGo">ส่งหลักฐาน</button>
+  </div>
+  <span class="err" id="kMsg" role="status"></span>
+</form></dialog>
+
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1797910053"></script>
+<script src="app.js?v=1797914721"></script>
 </body>
 </html>
