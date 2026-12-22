@@ -86,7 +86,8 @@ const SH = {
   // คำสั่งซื้อจากหน้า "คำสั่งซื้อ" ใน Business Suite (คัดลอกมาวาง) amount = จำนวนคนที่จอง (1 บาท = 1 คน)
   Orders:    ['order_id', 'page_id', 'name', 'created', 'month', 'status', 'amount', 'updated_at', 'lk_owner', 'lk_src', 'lk_at', 'lk_by'],
   // หลักฐานการจอง: คำสั่งซื้อที่หาแชตไม่เจอ (เช่นลูกค้าทักจาก IG/LINE) แอดมินแนบรูปแชตจองมา ผู้อนุมัติกดยืนยันจึงนับเป็นยอดของแอดมินคนนั้น
-  Claims:    ['claim_id', 'order_id', 'page_id', 'month', 'owner', 'by', 'src', 'note', 'files', 'status', 'created_at', 'decided_by', 'decided_at']
+  // order_id = เลขคำสั่งซื้อ หรือ L<key ลูกค้า> สำหรับแชตที่ยังไม่มีคำสั่งซื้อ (อนุมัติแล้วระบบสร้างคำสั่งซื้อแทนให้ amount = จำนวนคน)
+  Claims:    ['claim_id', 'order_id', 'page_id', 'month', 'owner', 'by', 'src', 'note', 'files', 'status', 'created_at', 'decided_by', 'decided_at', 'kind', 'name', 'amount']
 };
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
@@ -602,7 +603,7 @@ function claimsSheet_() {
     s = ss_().insertSheet('Claims');
     s.getRange('A:M').setNumberFormat('@');
     s.getRange(1, 1, 1, SH.Claims.length).setValues([SH.Claims]).setFontWeight('bold'); s.setFrozenRows(1);
-  }
+  } else ensureHeaders_('Claims');
   return s;
 }
 function evidenceFolder_() {
@@ -615,7 +616,8 @@ function evidenceFolder_() {
 function claimOut_(c) {
   return { claim_id: str_(c.claim_id), order_id: str_(c.order_id), page_id: str_(c.page_id), month: str_(c.month), owner: str_(c.owner), by: str_(c.by),
     src: str_(c.src), note: str_(c.note, 500), files: (function () { try { return JSON.parse(str_(c.files, 2000) || '[]').length; } catch (e) { return 0; } })(),
-    status: str_(c.status), created_at: str_(c.created_at), decided_by: str_(c.decided_by), decided_at: str_(c.decided_at) };
+    status: str_(c.status), created_at: str_(c.created_at), decided_by: str_(c.decided_by), decided_at: str_(c.decided_at),
+    kind: str_(c.kind) || 'order', name: str_(c.name), amount: num_(c.amount) || '' };
 }
 /** หลักฐานของเดือน (ล่าสุดต่อคำสั่งซื้อ) */
 function claimsOfMonth_(m, pg) {
@@ -627,15 +629,25 @@ function claimsOfMonth_(m, pg) {
 /** แอดมินรับจองส่งหลักฐานว่าคำสั่งซื้อที่หาแชตไม่เจอเป็นลูกค้าของตัวเอง: o = { order_id, src: 'ads'|'organic'|'', note, images: [base64 JPEG] } */
 function claimOrder(o) {
   o = o || {};
-  const id = str_(o.order_id, 30).replace(/\D/g, ''), imgs = (o.images || []).slice(0, 5);
+  const leadKey = str_(o.lead_key, 80), imgs = (o.images || []).slice(0, 5);
+  const id = leadKey ? 'L' + leadKey : str_(o.order_id, 30).replace(/\D/g, '');
   if (!id) throw new Error('ไม่พบเลขคำสั่งซื้อ');
   if (!imgs.length) throw new Error('แนบรูปหลักฐานอย่างน้อย 1 รูป');
+  const amount = Math.round(num_(o.amount));
+  if (leadKey && (amount < 1 || amount > 50)) throw new Error('ใส่จำนวนคนที่จอง (1–50)');
   const src = ['ads', 'organic'].indexOf(str_(o.src)) >= 0 ? str_(o.src) : '';
   const lk = LockService.getScriptLock(); lk.waitLock(20000);
   try {
-    const r = rows_('Orders').filter(function (x) { return str_(x.order_id) === id; })[0];
-    if (!r) throw new Error('ไม่พบคำสั่งซื้อ #' + id);
-    if (str_(r.lk_owner)) throw new Error('คำสั่งซื้อนี้มีแอดมินเจ้าของแล้ว');
+    let r;
+    if (leadKey) {
+      const l = rows_('Leads').filter(function (x) { return str_(x.key) === leadKey; })[0];
+      if (!l) throw new Error('ไม่พบแชตของลูกค้าคนนี้');
+      r = { page_id: str_(l.page_id), month: str_(l.month), name: str_(l.name) };
+    } else {
+      r = rows_('Orders').filter(function (x) { return str_(x.order_id) === id; })[0];
+      if (!r) throw new Error('ไม่พบคำสั่งซื้อ #' + id);
+      if (str_(r.lk_owner)) throw new Error('คำสั่งซื้อนี้มีแอดมินเจ้าของแล้ว');
+    }
     claimsSheet_();
     const prev = rows_('Claims').filter(function (c) { return str_(c.order_id) === id; }).pop();
     if (prev && ['pending', 'approved'].indexOf(str_(prev.status)) >= 0) throw new Error('คำสั่งซื้อนี้มีคนส่งหลักฐานแล้ว (' + str_(prev.owner) + ') รอผู้อนุมัติตรวจ');
@@ -646,7 +658,8 @@ function claimOrder(o) {
       return folder.createFile(Utilities.newBlob(bytes, 'image/jpeg', cid + '_' + (i + 1) + '.jpg')).getId();
     });
     claimsSheet_().appendRow(toRow_('Claims', { claim_id: cid, order_id: id, page_id: str_(r.page_id), month: str_(r.month), owner: CURRENT_.owner || CURRENT_.name,
-      by: CURRENT_.name, src: src, note: str_(o.note, 500), files: JSON.stringify(files), status: 'pending', created_at: now_() }));
+      by: CURRENT_.name, src: src, note: str_(o.note, 500), files: JSON.stringify(files), status: 'pending', created_at: now_(),
+      kind: leadKey ? 'lead' : 'order', name: str_(r.name), amount: leadKey ? amount : '' }));
     log_(CURRENT_.name, 'ส่งหลักฐานการจอง', { claim_id: cid, order_id: id });
     return { claim_id: cid };
   } finally { lk.releaseLock(); }
@@ -665,10 +678,21 @@ function decideClaim(o) {
     const st = str_(c.status);
     if ((act === 'approve' || act === 'reject') && st !== 'pending') throw new Error('หลักฐานนี้ตัดสินไปแล้ว กด "ยกเลิก" ก่อนถ้าต้องการเปลี่ยน');
     if (act === 'undo' && st === 'pending') throw new Error('หลักฐานนี้ยังรออนุมัติอยู่');
-    const ord = rows_('Orders').filter(function (x) { return str_(x.order_id) === str_(c.order_id); })[0];
-    if (!ord) throw new Error('ไม่พบคำสั่งซื้อ #' + str_(c.order_id));
-    const oc = SH.Orders.indexOf('lk_owner') + 1, os = sheet_('Orders');
-    if (act === 'approve') {
+    const isLead = str_(c.kind) === 'lead', os = sheet_('Orders'), oc = SH.Orders.indexOf('lk_owner') + 1, sc0 = SH.Orders.indexOf('status') + 1;
+    let ord = rows_('Orders').filter(function (x) { return str_(x.order_id) === str_(c.order_id); })[0];
+    if (!ord && isLead && act === 'approve') {
+      // แชตที่ไม่มีคำสั่งซื้อ: สร้างคำสั่งซื้อแทน (เลขขึ้นต้นด้วย L) จับคู่กับแชตด้วยชื่อเหมือนคำสั่งซื้อจริง
+      const l = rows_('Leads').filter(function (x) { return 'L' + str_(x.key) === str_(c.order_id); })[0];
+      if (!l) throw new Error('ไม่พบแชตของลูกค้าคนนี้');
+      os.appendRow(toRow_('Orders', { order_id: str_(c.order_id), page_id: str_(l.page_id), name: str_(l.name), created: str_(l.created), month: str_(l.month),
+        status: 'ชำระเงินแล้ว (หลักฐาน)', amount: num_(c.amount) || 1, updated_at: now_() }));
+      os.getRange(os.getLastRow(), 1, 1, 1).setNumberFormat('@').setValue(str_(c.order_id));
+      ord = rows_('Orders').filter(function (x) { return str_(x.order_id) === str_(c.order_id); })[0];
+    }
+    if (!ord && !isLead) throw new Error('ไม่พบคำสั่งซื้อ #' + str_(c.order_id));
+    if (ord && isLead) os.getRange(ord._row, sc0, 1, 1).setValue(act === 'approve' ? 'ชำระเงินแล้ว (หลักฐาน)' : 'ยกเลิก (หลักฐาน)');
+    if (!ord) { /* แชตที่ยังไม่มีคำสั่งซื้อ และยังไม่เคยอนุมัติ: ไม่ต้องแก้คำสั่งซื้อ */ }
+    else if (act === 'approve') {
       if (str_(ord.lk_owner) && str_(ord.lk_owner) !== str_(c.owner)) throw new Error('คำสั่งซื้อนี้ล็อกเป็นของ ' + str_(ord.lk_owner) + ' แล้ว');
       os.getRange(ord._row, oc, 1, 4).setNumberFormat('@').setValues([[str_(c.owner), str_(c.src), now_(), 'หลักฐาน:' + CURRENT_.name]]);
     } else if (act === 'undo' && st === 'approved') {
@@ -744,7 +768,7 @@ function leadCasesFull_(o) {
   const noOrder = leads.filter(function (l) {
     const conv = String(l.conv) === '1' || String(l.conv).toUpperCase() === 'TRUE';
     return conv && str_(l.month) === m && !used[str_(l.key)];
-  }).map(function (l) { return { page_id: str_(l.page_id), name: str_(l.name), at: str_(l.created), owner: str_(l.owner), src: leadSrc_(l.source) }; });
+  }).map(function (l) { return { key: str_(l.key), page_id: str_(l.page_id), name: str_(l.name), at: str_(l.created), owner: str_(l.owner), src: leadSrc_(l.source) }; });
   const info = {};
   os.forEach(function (x) { const p = str_(x.page_id), i = info[p] || (info[p] = { n: 0, last: '' }); i.n++; if (str_(x.created) > i.last) i.last = str_(x.created); });
   const named = {}; allLeads.forEach(function (l) { if (str_(l.name)) named[str_(l.page_id)] = 1; });
@@ -758,7 +782,8 @@ function leadCasesFull_(o) {
   const claims = claimsOfMonth_(m, pg), cBy = {};
   claims.forEach(function (c) { cBy[c.order_id] = c; });
   orders.forEach(function (o) { if (cBy[o.id]) o.claim = cBy[o.id]; });
-  claims.forEach(function (c) { const o = orders.filter(function (x) { return x.id === c.order_id; })[0]; if (o) { c.name = o.name; c.amount = o.amount; c.at = o.at; } });
+  noOrder.forEach(function (l) { if (cBy['L' + l.key]) l.claim = cBy['L' + l.key]; });
+  claims.forEach(function (c) { const o = orders.filter(function (x) { return x.id === c.order_id; })[0]; if (o) { c.name = c.name || o.name; c.amount = o.amount; c.at = o.at; } });
   return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta, claims: claims };
 }
 // แอดมินรับจอง: รายชื่อเฉพาะของตัวเอง ของคนอื่นเหลือแค่ยอดจองรวมต่อสาขา คำสั่งซื้อที่หาแชตไม่เจอเหลือแค่จำนวน

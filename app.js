@@ -1178,33 +1178,33 @@ function renderFix() {
   const dd = x => dLabel(x.slice(0, 10)), who = o => esc(nick(o) || 'ยังไม่มีคนรับ'), br = id => pg ? '' : ' · ' + esc(pname(id));
   const grp = (tone, title, how, items) => `<details class="fix ${tone}" open><summary><b>${title}</b><span class="cnt">${fmt(items.length)}</span></summary><p class="how">${how}</p><ul>${items.join('')}</ul></details>`;
   const item = (name, meta, btns) => `<li><div><b>${esc(name)}</b><small>${meta}</small></div><div class="btns">${btns}</div></li>`;
-  const ordBtn = (o, label) => `<a class="btn sm pri" href="${ordUrl(o)}" target="_blank" rel="noopener">${label}</a>`;
+  const ordBtn = (o, label) => /^L/.test(o.id) ? '' : `<a class="btn sm pri" href="${ordUrl(o)}" target="_blank" rel="noopener">${label}</a>`;
+  // หลักฐาน: ป้ายสถานะ + ปุ่ม "ส่งหลักฐาน" (แอดมินรับจอง ทุกแถบสี) lead = แชตที่ยังไม่มีคำสั่งซื้อ
+  const kTag = c => !c ? '' : c.status === 'pending' ? ` <span class="tag">รออนุมัติ · ${esc(nick(c.owner) || c.owner)}</span>` : c.status === 'rejected' ? ` <span class="tag bad">ไม่อนุมัติ · ${esc(nick(c.owner) || c.owner)}</span>` : '';
+  const kBtn = (c, id, name, lead) => bk && (!c || c.status === 'rejected') ? `<button class="sm pri" data-claim="${esc(id)}" data-cname="${esc(name)}"${lead ? ' data-lead="1"' : ''}>ส่งหลักฐาน</button>` : '';
   let h = '';
   if (wait.length) h += grp('warn', `ชำระแล้ว แต่แชตยังไม่เปลี่ยนระยะ (ยังไม่นับ ${fmt(ppl(wait))} คน)`,
-    'กด "เปิดแชต" แล้วกด "ส่งข้อความ" ในหน้าคำสั่งซื้อ จากนั้นเปลี่ยนระยะของแชตเป็น "สร้างคอนเวอร์ชั่นแล้ว"',
-    wait.map(o => item(o.name, `${who(o.owner)} · ${esc(dd(o.at))} · ${fmt(o.amount)} คน${br(o.page_id)}`, ordBtn(o, 'เปิดแชต'))));
+    'กด "เปิดแชต" แล้วกด "ส่งข้อความ" ในหน้าคำสั่งซื้อ จากนั้นเปลี่ยนระยะของแชตเป็น "สร้างคอนเวอร์ชั่นแล้ว"' + (bk ? ' ถ้าเปลี่ยนระยะไม่ได้ (เช่นแชตจาก IG) กด "ส่งหลักฐาน" แนบรูปแชตที่ลูกค้าจองแทน' : ''),
+    wait.map(o => item(o.name, `${who(o.owner)} · ${esc(dd(o.at))} · ${fmt(o.amount)} คน${br(o.page_id)}${kTag(o.claim)}`, ordBtn(o, 'เปิดแชต') + kBtn(o.claim, o.id, o.name))));
   if (lostV.length) h += grp('bad', `ชำระแล้ว แต่หาแชตในศูนย์ข้อมูลไม่เจอ (ยังไม่นับ ${fmt(ppl(lostV))} คน)`,
     (bk ? 'รายชื่อของทุกคน ดูได้อย่างเดียว ถ้าเป็นลูกค้าของคุณ (เช่นทักมาทาง IG หรือ LINE) กด "ส่งหลักฐาน" แนบรูปแชตที่ลูกค้าจอง ผู้อนุมัติตรวจแล้วจะนับเป็นยอดของคุณ'
       : 'ชื่อในคำสั่งซื้อไม่ตรงกับชื่อแชต หรือยังไม่ได้อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าล่าสุด กด "เปิดคำสั่งซื้อ" แล้วกด "ส่งข้อความ" เพื่อดูแชตของลูกค้าคนนี้ ถ้าแอดมินส่งหลักฐานมา จะขึ้นในหัวข้อ "หลักฐานการจอง"'),
-    lostV.map(o => { const c = o.claim, st = c && c.status;
-      const tag = st === 'pending' ? `<span class="tag">รออนุมัติ · ${esc(nick(c.owner) || c.owner)}</span>` : st === 'rejected' ? `<span class="tag bad">ไม่อนุมัติ · ${esc(nick(c.owner) || c.owner)}</span>` : '';
-      const send = bk && (!c || st === 'rejected') ? `<button class="sm pri" data-claim="${esc(o.id)}" data-cname="${esc(o.name)}">ส่งหลักฐาน</button>` : '';
-      return item(o.name, `${esc(dd(o.at))} · ${fmt(o.amount)} คน · #${esc(o.id)}${br(o.page_id)} ${tag}`, (bk ? '' : ordBtn(o, 'เปิดคำสั่งซื้อ')) + send); }));
+    lostV.map(o => item(o.name, `${esc(dd(o.at))} · ${fmt(o.amount)} คน · #${esc(o.id)}${br(o.page_id)}${kTag(o.claim)}`, (bk ? '' : ordBtn(o, 'เปิดคำสั่งซื้อ')) + kBtn(o.claim, o.id, o.name))));
   // หลักฐานการจอง: ผู้อนุมัติเห็นทุกคน กดอนุมัติ/ไม่อนุมัติ/ยกเลิกได้ แอดมินคนอื่นเห็นเฉพาะที่ตัวเองส่ง
   const ST = {pending: 'รออนุมัติ', approved: 'อนุมัติแล้ว', rejected: 'ไม่อนุมัติ'}, srcTh = {ads: 'มาจากแอด', organic: 'ทักมาเอง'};
   const cl = claims.filter(c => !pg || c.page_id === pg).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.created_at.localeCompare(a.created_at));
   if (cl.length) h += grp('info', appr ? `หลักฐานการจอง (รออนุมัติ ${fmt(cl.filter(c => c.status === 'pending').length)})` : 'หลักฐานที่ฉันส่ง',
     appr ? 'กด "ดูรูป" ตรวจว่าลูกค้าจองจริง แล้วกด "อนุมัติ" ระบบจะนับเป็นยอดของแอดมินที่ส่ง ถ้ากดผิด กด "ยกเลิก" ได้ รายการจะกลับไปรออนุมัติ' : 'ผู้อนุมัติจะตรวจรูปแล้วกดอนุมัติ อนุมัติแล้วยอดจะเข้าเป็นของคุณ',
-    cl.map(c => item(c.name || ('#' + c.order_id), `ส่งโดย ${esc(c.by)} · ${esc(ST[c.status] || c.status)}${c.decided_by ? ' โดย ' + esc(c.decided_by) : ''}${c.amount ? ' · ' + fmt(c.amount) + ' คน' : ''}${srcTh[c.src] ? ' · ' + srcTh[c.src] : ''}${c.note ? ' · ' + esc(c.note) : ''} · #${esc(c.order_id)}${br(c.page_id)}`,
+    cl.map(c => item(c.name || ('#' + c.order_id), (c.kind === 'lead' ? 'แชตไม่มีคำสั่งซื้อ · ' : '') + `ส่งโดย ${esc(c.by)} · ${esc(ST[c.status] || c.status)}${c.decided_by ? ' โดย ' + esc(c.decided_by) : ''}${c.amount ? ' · ' + fmt(c.amount) + ' คน' : ''}${srcTh[c.src] ? ' · ' + srcTh[c.src] : ''}${c.note ? ' · ' + esc(c.note) : ''} · #${esc(c.order_id)}${br(c.page_id)}`,
       `<button class="sm" data-kimg="${esc(c.claim_id)}">ดูรูป</button>` + (!appr ? '' : c.status === 'pending'
         ? `<button class="sm pri" data-kact="approve" data-kid="${esc(c.claim_id)}">อนุมัติ</button><button class="sm" data-kact="reject" data-kid="${esc(c.claim_id)}">ไม่อนุมัติ</button>`
         : `<button class="sm" data-kact="undo" data-kid="${esc(c.claim_id)}">ยกเลิก${c.status === 'approved' ? 'การอนุมัติ' : ''}</button>`)) + `<div class="kimgs" id="ki-${esc(c.claim_id)}" hidden></div>`));
   if (noOrd.length) h += grp('info', 'แชตเปลี่ยนระยะแล้ว แต่ยังไม่มีคำสั่งซื้อ',
-    (bk ? 'อาจลืมสร้างคำสั่งซื้อ หรือระบบยังไม่ได้รับรายการคำสั่งซื้อล่าสุด' : 'แอดมินอาจลืมสร้างคำสั่งซื้อ หรือยังไม่ได้วางคำสั่งซื้อของช่วงนี้ในเมนู "คำสั่งซื้อ"') + ' กด "เปิดกล่องข้อความ" แล้วค้นหาชื่อลูกค้า (กด "คัดลอกชื่อ" ไว้วางในช่องค้นหา)',
-    noOrd.map(l => item(l.name, `${who(l.owner)} · ทักมา ${esc(dd(l.at))}${br(l.page_id)}`,
-      `<button class="sm cp" data-cp="${esc(l.name)}">คัดลอกชื่อ</button><a class="btn sm" href="${inboxUrl(l.page_id)}" target="_blank" rel="noopener">เปิดกล่องข้อความ</a>`)));
+    (bk ? 'อาจลืมสร้างคำสั่งซื้อ หรือระบบยังไม่ได้รับรายการคำสั่งซื้อล่าสุด' : 'แอดมินอาจลืมสร้างคำสั่งซื้อ หรือยังไม่ได้วางคำสั่งซื้อของช่วงนี้ในเมนู "คำสั่งซื้อ"') + ' กด "เปิดกล่องข้อความ" แล้วค้นหาชื่อลูกค้า (กด "คัดลอกชื่อ" ไว้วางในช่องค้นหา)' + (bk ? ' ถ้าสร้างคำสั่งซื้อไม่ได้ (เช่นแชตจาก IG) กด "ส่งหลักฐาน" แนบรูปแชตที่ลูกค้าจองและใส่จำนวนคน' : ''),
+    noOrd.map(l => item(l.name, `${who(l.owner)} · ทักมา ${esc(dd(l.at))}${br(l.page_id)}${kTag(l.claim)}`,
+      `<button class="sm cp" data-cp="${esc(l.name)}">คัดลอกชื่อ</button><a class="btn sm" href="${inboxUrl(l.page_id)}" target="_blank" rel="noopener">เปิดกล่องข้อความ</a>` + (l.key ? kBtn(l.claim, l.key, l.name, true) : ''))));
   $('#fxBox').innerHTML = h || `<div class="empty">${r.orders.length || r.noOrder.length || bk ? 'ไม่มีรายการที่ต้องแก้ไข 🎉' : 'ยังไม่มีคำสั่งซื้อของเดือนนี้ วางรายการในเมนู "คำสั่งซื้อ" ก่อน'}</div>`;
-  $('#fxBox').querySelectorAll('[data-claim]').forEach(b => b.onclick = () => openClaim(b.dataset.claim, b.dataset.cname));
+  $('#fxBox').querySelectorAll('[data-claim]').forEach(b => b.onclick = () => openClaim(b.dataset.claim, b.dataset.cname, !!b.dataset.lead));
   $('#fxBox').querySelectorAll('[data-kimg]').forEach(b => b.onclick = async () => {
     const box = $('#ki-' + b.dataset.kimg); if (!box) return;
     if (!box.hidden) { box.hidden = true; return; }
@@ -1221,9 +1221,10 @@ function renderFix() {
 }
 $('#fxMonth').onchange = $('#fxBranch').onchange = () => { $('#fxAdmin').value = ''; loadFix(); };
 /* ส่งหลักฐานการจอง: ย่อรูปเป็น JPEG ไม่เกิน 1280px ในเครื่อง แล้วส่งเข้า Drive ของระบบ (ไม่เปิดให้คนนอกดู) */
-let kOrder = '';
-function openClaim(id, name) {
-  kOrder = id; $('#kSub').textContent = `${name} · คำสั่งซื้อ #${id}`;
+let kOrder = '', kLead = false;
+function openClaim(id, name, lead) {
+  kOrder = id; kLead = lead; $('#kSub').textContent = lead ? `${name} · แชตที่ยังไม่มีคำสั่งซื้อ` : `${name} · คำสั่งซื้อ #${id}`;
+  $('#kAmtL').hidden = !lead; $('#kAmt').value = '1';
   $('#kFiles').value = ''; $('#kNote').value = ''; $('#kSrc').value = ''; $('#kMsg').textContent = ''; $('#kGo').disabled = false; $('#kDlg').showModal();
 }
 function shrinkImg(f) {
@@ -1241,7 +1242,7 @@ $('#kGo').onclick = async e => {
   $('#kGo').disabled = true; $('#kMsg').textContent = 'กำลังส่ง…';
   try {
     const images = []; for (const f of fs) images.push(await shrinkImg(f));
-    await api('claimOrder', {order_id: kOrder, src: $('#kSrc').value, note: $('#kNote').value.trim(), images});
+    await api('claimOrder', Object.assign(kLead ? {lead_key: kOrder, amount: +$('#kAmt').value} : {order_id: kOrder}, {src: $('#kSrc').value, note: $('#kNote').value.trim(), images}));
     $('#kDlg').close(); toast('ส่งหลักฐานแล้ว รอผู้อนุมัติตรวจ'); for (const k in BOOK) delete BOOK[k]; memo.clear(); loadFix();
   } catch (err) { $('#kMsg').textContent = 'ส่งไม่สำเร็จ: ' + err.message; $('#kGo').disabled = false; }
 };
