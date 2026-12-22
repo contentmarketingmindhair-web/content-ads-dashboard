@@ -312,8 +312,17 @@ const KW_EN = {'ท่าพระ': ['thapra', 'thaphra'], 'บางกะป�
   'สมุทรปราการ': ['samutprakan', 'samutprakarn'], 'วงศ์สว่าง': ['wongsawang'], 'รังสิต': ['rangsit'], 'งามวงศ์วาน': ['ngamwongwan'], 'ชลบุรี': ['chonburi'],
   'นครปฐม': ['nakhonpathom', 'nakornpathom'], 'สุวรรณภูมิ': ['suvarnabhumi', 'suvarnabhum']};
 const kwNorm = s => String(s || '').normalize('NFC').toLowerCase().replace(/[\s_\-.()[\]]+/g, '');
+/* คำย่อท้ายชื่อไฟล์ (หลัง _ ตัวสุดท้าย) เช่น "..._ปิ.jpg" ต้องตรงทั้งคำ เพราะ "ปิ" ซ้อนอยู่ใน "ปิ่น" และ "วงศ์" อยู่ใน "งามวงศ์วาน" */
+const KW_TAIL = {'ท่าพระ': ['พระ'], 'บางกะปิ': ['ปิ', 'กะปิ'], 'ปิ่นเกล้า': ['ปิ่น'], 'อ่อนนุช': ['อ่อน'], 'รามอินทรา': ['ราม'],
+  'สมุทรปราการ': ['ปราการ'], 'วงศ์สว่าง': ['วงศ์', 'สว่าง'], 'รังสิต': [], 'งามวงศ์วาน': ['งาม'], 'ชลบุรี': ['ชล'], 'นครปฐม': ['ปฐม'], 'สุวรรณภูมิ': ['สุวรรณ']};
 function guessPage(name) {
-  const n = kwNorm(name.replace(/\.[a-z0-9]+$/i, '')); let best = '', len = 0;
+  const base = name.replace(/\.[a-z0-9]+$/i, ''), cut = base.lastIndexOf('_');
+  if (cut >= 0) {
+    const tail = kwNorm(base.slice(cut + 1));
+    const hit = tail && D.pages.find(p => [p.short, ...(KW_TAIL[p.short] || []), ...(KW_EN[p.short] || [])].some(k => kwNorm(k) === tail));
+    if (hit) return hit.page_id;
+  }
+  const n = kwNorm(base); let best = '', len = 0;
   for (const p of D.pages) for (const k of [p.short, ...(KW_EN[p.short] || [])].map(kwNorm)) if (k && k.length > len && n.includes(k)) { best = p.page_id; len = k.length; }
   return best;
 }
