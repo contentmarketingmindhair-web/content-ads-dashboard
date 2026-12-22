@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1797914721">
+<link rel="stylesheet" href="style.css?v=1797938036">
 </head>
 <body>
 <header><div class="wrap">
@@ -128,7 +128,16 @@
       <div class="whenrow">
         <label class="chk"><input type="radio" name="fWhen" value="now" checked> โพสต์ทันที</label>
         <label class="chk"><input type="radio" name="fWhen" value="later"> ตั้งเวลา</label>
-        <input type="datetime-local" id="fAt" hidden aria-label="วันเวลาที่จะโพสต์">
+      </div>
+      <div id="fAtPick" class="atpick" hidden>
+        <input type="hidden" id="fAt">
+        <div class="atsum" id="atSum" aria-live="polite"></div>
+        <div class="atlbl">วัน</div>
+        <div class="atdays" id="atDays" role="listbox" aria-label="เลือกวันที่จะโพสต์"></div>
+        <div class="atlbl">เวลา</div>
+        <div class="attimes" id="atTimes" role="listbox" aria-label="เวลาที่ใช้บ่อย"></div>
+        <div class="atcustom"><span>หรือเลือกเอง</span>
+          <select id="atH" aria-label="ชั่วโมง"></select><b>:</b><select id="atM" aria-label="นาที"></select><span>น.</span></div>
       </div>
     </fieldset>
   </div>
@@ -346,6 +355,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1797916449"></script>
+<script src="app.js?v=1797938036"></script>
 </body>
 </html>

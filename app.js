@@ -265,7 +265,7 @@ function resetForm() {
   $('#cForm').reset(); $('#fDate').value = today(); editCode = null; if (page) $('#fPage').value = page;
   $('#cForm').classList.remove('editing'); $('#cFormTitle').textContent = 'เพิ่มคอนเทนต์ใหม่';
   $('#fPostHint').textContent = 'วางลิงก์โพสต์แล้วระบบจะลองดึง Post ID ให้';
-  setFiles([]); $('#fAt').hidden = true; $('#cRes').hidden = true; $('#cRes').innerHTML = '';
+  setFiles([]); $('#fAtPick').hidden = true; $('#cRes').hidden = true; $('#cRes').innerHTML = '';
   syncAll(); setMode(fMode);
 }
 $('#cAdd').onclick = () => { resetForm(); if (selDay) $('#fDate').value = selDay; $('#cMsg').textContent = ''; $('#cDlg').showModal(); if (fMode === 'new') { loadHist(); loadQueue(); } (fMode === 'new' ? $('#fFiles') : $('#fTitle')).focus(); };
@@ -299,9 +299,47 @@ function syncAll() {
 }
 $('#fAll').onchange = () => { $('#fPages').querySelectorAll('input').forEach(i => i.checked = $('#fAll').checked); syncAll(); };
 $('#fPages').addEventListener('change', syncAll);
+/* ตัวเลือกวันเวลาตั้งโพสต์: แถบวัน 29 วันข้างหน้า + เวลาที่ใช้บ่อย + เลือกเอง (ทุก 5 นาที) เก็บค่าใน #fAt แบบ yyyy-mm-ddThh:mm */
+const AT_TIMES = ['08:00', '09:00', '10:00', '11:30', '12:00', '15:00', '17:00', '18:00', '19:00', '19:30', '20:00', '21:00'];
+const AT_DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const atKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const atMin = () => Date.now() + 15 * 60e3, atMax = () => Date.now() + 29 * 86400e3;
+function renderAtPick() {
+  const v = $('#fAt').value || '', day = v.slice(0, 10), tm = v.slice(11, 16), now = new Date();
+  let h = '';
+  for (let i = 0; i < 30; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i), k = atKey(d);
+    const off = new Date(`${k}T23:59`).getTime() < atMin() || d.getTime() > atMax();
+    const top = i === 0 ? 'วันนี้' : i === 1 ? 'พรุ่งนี้' : AT_DOW[d.getDay()];
+    const mon = i === 0 || d.getDate() === 1 ? d.toLocaleDateString('th-TH', {month: 'short'}) : '';
+    h += `<button type="button" role="option" aria-selected="${k === day}" class="atday${k === day ? ' on' : ''}${d.getDay() % 6 === 0 ? ' we' : ''}" data-day="${k}"${off ? ' disabled' : ''}><small>${top}</small><b>${d.getDate()}</b><small>${mon}</small></button>`;
+  }
+  $('#atDays').innerHTML = h;
+  const ok = t => { const x = new Date(`${day}T${t}`).getTime(); return x >= atMin() && x <= atMax(); };
+  $('#atTimes').innerHTML = AT_TIMES.map(t => `<button type="button" role="option" aria-selected="${t === tm}" class="attime${t === tm ? ' on' : ''}" data-tm="${t}"${ok(t) ? '' : ' disabled'}>${t}</button>`).join('');
+  if (!$('#atH').options.length) {
+    $('#atH').innerHTML = Array.from({length: 24}, (_, i) => `<option>${pad(i)}</option>`).join('');
+    $('#atM').innerHTML = Array.from({length: 12}, (_, i) => `<option>${pad(i * 5)}</option>`).join('');
+  }
+  $('#atH').value = tm.slice(0, 2); $('#atM').value = pad(Math.round(+tm.slice(3, 5) / 5) * 5 % 60);
+  const at = new Date(v), diff = at - Date.now(), bad = !v || diff < 15 * 60e3 || diff > 29 * 86400e3;
+  const rel = diff < 86400e3 ? `อีก ${Math.floor(diff / 3600e3)} ชม. ${Math.round(diff % 3600e3 / 60e3)} นาที` : `อีก ${Math.round(diff / 86400e3)} วัน`;
+  $('#atSum').className = 'atsum' + (bad ? ' bad' : '');
+  $('#atSum').innerHTML = !v ? 'เลือกวันและเวลา' : bad ? `⚠ ${esc(at.toLocaleString('th-TH', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}))} น. · ตั้งได้ตั้งแต่ 15 นาทีข้างหน้า ถึง 29 วัน`
+    : `📅 จะโพสต์ <b>${esc(at.toLocaleDateString('th-TH', {weekday: 'long', day: 'numeric', month: 'long'}))}</b> เวลา <b>${tm} น.</b> <span>(${rel})</span>`;
+  const sel = $('#atDays .on'); if (sel && !renderAtPick.scrolled) { sel.scrollIntoView({block: 'nearest', inline: 'center'}); renderAtPick.scrolled = true; }
+}
+function setAt(day, tm) { $('#fAt').value = `${day}T${tm}`; renderAtPick(); }
+$('#atDays').onclick = e => { const b = e.target.closest('[data-day]'); if (!b || b.disabled) return;
+  let tm = $('#fAt').value.slice(11, 16) || '09:00';
+  if (new Date(`${b.dataset.day}T${tm}`).getTime() < atMin()) { const n = new Date(atMin() + 5 * 60e3); tm = `${pad(n.getHours())}:${pad(Math.ceil(n.getMinutes() / 5) * 5 % 60)}`; if (n.getMinutes() > 55) tm = `${pad((n.getHours() + 1) % 24)}:00`; }
+  setAt(b.dataset.day, tm); };
+$('#atTimes').onclick = e => { const b = e.target.closest('[data-tm]'); if (b && !b.disabled) setAt($('#fAt').value.slice(0, 10), b.dataset.tm); };
+$('#atH').onchange = $('#atM').onchange = () => setAt($('#fAt').value.slice(0, 10), `${$('#atH').value}:${$('#atM').value}`);
 document.querySelectorAll('[name=fWhen]').forEach(r => r.onchange = () => {
-  const later = $('[name=fWhen]:checked').value === 'later'; $('#fAt').hidden = !later;
+  const later = $('[name=fWhen]:checked').value === 'later'; $('#fAtPick').hidden = !later;
   if (later && !$('#fAt').value) { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); $('#fAt').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; }
+  if (later) renderAtPick();
 });
 
 /* ไฟล์ */
@@ -443,7 +481,7 @@ function clearPublishForm() {
   $('#fSplit').checked = false; setFiles([]);
   ['#fCaption', '#fTitle', '#fProduct', '#fNote', '#fAt'].forEach(k => { $(k).value = ''; });
   $('#fPages').querySelectorAll('input').forEach(i => { i.checked = false; }); syncAll();
-  $('[name=fWhen][value=now]').checked = true; $('#fAt').hidden = true; $('#fIg').checked = false; syncIg();
+  $('[name=fWhen][value=now]').checked = true; $('#fAtPick').hidden = true; $('#fIg').checked = false; syncIg();
 }
 /* ประวัติการโพสต์จากเว็บ */
 let histSeq = 0;
