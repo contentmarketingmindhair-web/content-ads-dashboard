@@ -238,7 +238,7 @@ function matcher_(contents) {
       const t = String(storyId).split('_').pop();
       if (byPost[t]) return byPost[t];
     }
-    const m = String(adName || '').toUpperCase().match(/C\d{4}-\d{3}/);
+    const m = String(adName || '').toUpperCase().match(/C\d{4}-\d{3,}/);
     if (m && codes[m[0]]) return codes[m[0]];
     return '';
   };
@@ -293,8 +293,10 @@ function bootstrapFull_(fromMonth) {
 function nextCode_(date, existing) {
   const ym = date.slice(2, 4) + date.slice(5, 7);
   let max = 0;
-  existing.forEach(function (c) { const m = String(c).match(/^C(\d{4})-(\d{3})$/); if (m && m[1] === ym) max = Math.max(max, +m[2]); });
-  return 'C' + ym + '-' + ('00' + (max + 1)).slice(-3);
+  existing.forEach(function (c) { const m = String(c).match(/^C(\d{4})-(\d{3,})$/); if (m && m[1] === ym) max = Math.max(max, +m[2]); });
+  // เกิน 999 ต่อเดือนให้เป็น 4 หลัก (เดิมตัดเหลือ 3 หลักจนได้ -000 ซ้ำกัน)
+  const n = String(max + 1);
+  return 'C' + ym + '-' + (n.length < 3 ? ('00' + n).slice(-3) : n);
 }
 
 function cleanContent_(o) {
