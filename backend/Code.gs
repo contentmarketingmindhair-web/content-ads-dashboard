@@ -1740,16 +1740,30 @@ function cachePut_(key, val) {
     CacheService.getScriptCache().putAll(o, 21600);
   } catch (e) {}
 }
+// งานเบื้องหลัง (ไม่ใช่คนกดบันทึก): ข้อมูลเปลี่ยนแต่ให้คนเปิดเว็บเห็นชุดก่อนหน้าไปก่อน 1-2 นาทีได้
+const BG_WRITE_API_ = ['saveHashes'];
+let FORCE_FRESH_ = false;
 function runCached_(action, fn, args) {
   if (CACHED_API_.indexOf(action) < 0) {
     const out = fn.apply(null, args);
-    if (READ_API_.indexOf(action) < 0) { bumpVer_(); scheduleWarm_(); }
+    if (READ_API_.indexOf(action) < 0) {
+      bumpVer_();
+      // คนกดบันทึก/นำเข้าเอง: หน้าถัดไปต้องเห็นข้อมูลใหม่ทันที (ไม่ใช้ชุดเก่า)
+      if (BG_WRITE_API_.indexOf(action) < 0) { try { PropertiesService.getScriptProperties().setProperty('USER_WRITE', String(Date.now())); } catch (e) {} }
+      scheduleWarm_();
+    }
     return out;
   }
   // เก็บข้อมูลชุดเต็มชุดเดียว แอดมินรับจองกรองเอาเฉพาะของตัวเองจากชุดนั้น (เร็ว ไม่ต้องคำนวณใหม่ต่อคน)
-  const key = cacheKey_([action, 'all', dataVer_(), JSON.stringify(args)].join('|'));
+  const ver = dataVer_(), a = JSON.stringify(args);
+  const key = cacheKey_([action, 'all', ver, a].join('|')), lastKey = cacheKey_([action, 'all', 'last', a].join('|'));
   let out = cacheGet_(key);
-  if (out == null) { out = FULL_API_[action].apply(null, args); cachePut_(key, out); }
+  if (out == null && !FORCE_FRESH_) {
+    // ข้อมูลเพิ่งเปลี่ยนจากงานเบื้องหลัง (ดึงโพสต์ เก็บรูป ฯลฯ): ส่งชุดล่าสุดที่มีไปก่อน แล้วเตรียมชุดใหม่ใน 1 นาที
+    const last = cacheGet_(lastKey), uw = Number(PropertiesService.getScriptProperties().getProperty('USER_WRITE') || 0);
+    if (last && last.d != null && Number(last.v) >= uw) { out = last.d; scheduleWarm_(); }
+  }
+  if (out == null) { out = FULL_API_[action].apply(null, args); cachePut_(key, out); cachePut_(lastKey, { v: ver, d: out }); }
   if (isBooking_()) out = action === 'bootstrap' ? bootstrapBooking_(out) : action === 'leadCases' ? bookingCases_(out) : out;
   if (action === 'bootstrap' && out) out.me = CURRENT_;
   return out;
@@ -1765,13 +1779,13 @@ function warmCache() {
   if (props.getProperty('WARM_VER') === ver) return;
   const m = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM'), y = +m.slice(0, 4), mo = +m.slice(5, 7);
   const d = new Date(y, mo - 1 - 13, 1), from = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
-  const keep = CURRENT_; CURRENT_ = { name: 'ระบบ', team: 'admin' };
+  const keep = CURRENT_; CURRENT_ = { name: 'ระบบ', team: 'admin' }; FORCE_FRESH_ = true;
   try {
     // ต้องตรงกับที่หน้าเว็บเรียกทุกตัวอักษร (เป็นกุญแจแคช)
     [['bootstrap', [from]], ['leadCases', [{ month: m, page_id: '' }]], ['adReport', ['', '', false]]].forEach(function (x) {
       try { runCached_(x[0], null, x[1]); } catch (e) { Logger.log('warm ' + x[0] + ': ' + e); }
     });
-  } finally { CURRENT_ = keep; }
+  } finally { CURRENT_ = keep; FORCE_FRESH_ = false; }
   if (dataVer_() === ver) props.setProperty('WARM_VER', ver);
 }
 // หลังมีคนบันทึกข้อมูล ตั้งให้เตรียมแคชใหม่อีก 1 นาที (รวมหลายครั้งที่บันทึกติดกันเป็นรอบเดียว)
