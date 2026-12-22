@@ -880,7 +880,7 @@ function importPosts(since, thumbsOnly) {
     const th = {}; found.forEach(function (c) { if (c.thumb) th[c.post_id] = c.thumb; });
     let thumbs = 0;
     if (all.length) {
-      const col = all.map(function (x) { const t = th[str_(x.post_id)]; if (t && t !== str_(x.thumb, 2000)) { thumbs++; return [t]; } return [x.thumb || '']; });
+      const col = all.map(function (x) { const t = th[str_(x.post_id)]; if (t && !isCachedImg_(x.thumb) && t !== str_(x.thumb, 2000)) { thumbs++; return [t]; } return [x.thumb || '']; });
       if (thumbs) s.getRange(2, ti, all.length, 1).setValues(col);
     }
     // ลิงก์โพสต์: ใช้ลิงก์จริงจาก Facebook (permalink) แทนลิงก์ที่ระบบสร้างเองตอนโพสต์ (เปิดในแอปมือถือได้)
@@ -944,6 +944,7 @@ function nightlySync() {
     try { importPosts(fmtDate_(new Date(Date.now() - 3 * 86400000))); } catch (e) {}
     try { refreshThumbs(); } catch (e) {}
     try { closeOldUploads_(); } catch (e) {}
+    try { cacheThumbs_(150000); } catch (e) {}
     bumpVer_();
     try { warmCache(); } catch (e) {}
   }
@@ -960,7 +961,7 @@ function fillPendingThumbs_(all, dry) {
   const today = fmtDate_(new Date(Date.now() - 86400000)), daily = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H')) === 7;
   const s = sheet_('Contents'), H = SH.Contents, ti = H.indexOf('thumb') + 1;
   all = all || rows_('Contents');
-  const todo = all.filter(function (x) { return str_(x.source) === 'web' && str_(x.date) >= today && (x.media_id || x.post_id) && (dry || daily || !str_(x.thumb)); });
+  const todo = all.filter(function (x) { return str_(x.source) === 'web' && str_(x.date) >= today && (x.media_id || x.post_id) && !isCachedImg_(x.thumb) && (dry || daily || !str_(x.thumb)); });
   const toks = {}, out = [];
   todo.forEach(function (x) {
     const pid = str_(x.page_id);
@@ -979,6 +980,53 @@ function fillPendingThumbs_(all, dry) {
   });
   return out;
 }
+/* เก็บรูปทัมเนลไว้ใน Google Drive ของระบบเอง: ลิงก์รูปของ Facebook หมดอายุในไม่กี่วัน รูปเลยขึ้นว่าง
+ * รูปที่เก็บแล้วใช้ลิงก์ของ Drive ตลอด ไม่ต้องดึงจาก Facebook ใหม่ */
+function isCachedImg_(u) { return /^https:\/\/lh3\.googleusercontent\.com\/d\//.test(str_(u)); }
+function thumbFolder_() {
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('THUMB_FOLDER_ID');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const f = DriveApp.createFolder('WebMarketing – รูปทัมเนล');
+  p.setProperty('THUMB_FOLDER_ID', f.getId());
+  return f;
+}
+/** ดาวน์โหลดรูปจากลิงก์ เก็บลง Drive แล้วคืนลิงก์ถาวร (ดึงไม่ได้คืน '') */
+function saveImg_(url, name, folder) {
+  if (!/^https:/.test(str_(url))) return '';
+  const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+  if (r.getResponseCode() !== 200) return '';
+  const b = r.getBlob(), ct = String(b.getContentType() || '');
+  if (!/^image\//.test(ct) || b.getBytes().length < 200) return '';
+  const f = folder.createFile(b.setName(name + (/png/.test(ct) ? '.png' : '.jpg')));
+  f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return 'https://lh3.googleusercontent.com/d/' + f.getId() + '=w480';
+}
+/** ไล่เก็บรูปของคอนเทนต์ (แท็บ Contents) และโพสต์ที่ยิงแอด (แท็บ Posts) ที่ยังไม่ได้เก็บ จนครบเวลาที่ให้ */
+function cacheThumbs_(budget) {
+  const t0 = Date.now(), lim = budget || 240000, folder = thumbFolder_(), toks = {};
+  let saved = 0, failed = 0;
+  const fresh = function (postId) {
+    const pid = postId.split('_')[0];
+    try { const tk = toks[pid] || (toks[pid] = pageToken_(pid)); return graph_(postId, { fields: 'full_picture' }, tk).full_picture || ''; } catch (e) { return ''; }
+  };
+  const run = function (sheetName, col, idCol, s) {
+    const H = SH[sheetName], ci = H.indexOf(col) + 1;
+    const all = rows_(sheetName).filter(function (x) { return (str_(x[col]) || str_(x[idCol])) && !isCachedImg_(x[col]); })
+      .sort(function (a, b) { return a._row < b._row ? 1 : -1; });   // ใหม่ก่อน
+    for (let i = 0; i < all.length && Date.now() - t0 < lim; i++) {
+      const x = all[i], id = str_(x[idCol]).replace(/[^\w-]/g, '') || ('row' + x._row);
+      let u = '';
+      try { u = saveImg_(str_(x[col]), id, folder); } catch (e) {}
+      if (!u && /_/.test(str_(x[idCol])) && Date.now() - t0 < lim) { try { u = saveImg_(fresh(str_(x[idCol])), id, folder); } catch (e) {} }
+      if (u) { s.getRange(x._row, ci).setValue(u); saved++; } else failed++;
+    }
+  };
+  run('Contents', 'thumb', 'post_id', sheet_('Contents'));
+  if (Date.now() - t0 < lim) run('Posts', 'picture', 'story_id', postsSheet_());
+  return { saved: saved, failed: failed, ms: Date.now() - t0 };
+}
+/** เรียกเองจากตัวแก้ไข: เก็บรูปเก่าทั้งหมด (รันซ้ำได้จนกว่าจะขึ้นว่า saved: 0) */
+function cacheThumbs() { const r = cacheThumbs_(300000); if (r.saved) bumpVer_(); Logger.log(JSON.stringify(r)); return r; }
 function fillPendingThumbs() { const r = fillPendingThumbs_(); Logger.log(JSON.stringify(r)); return r; }
 function hourlyPosts() {
   try { if (Object.keys(processIgQueue_() || {}).length) bumpVer_(); } catch (e) { Logger.log('IG queue: ' + e); }
@@ -988,6 +1036,7 @@ function hourlyPosts() {
     const r = importPosts(fmtDate_(new Date(Date.now() - 86400000)));
     if (r && (r.added || r.thumbs || r.linked)) bumpVer_();
     try { if (fillPendingThumbs_().some(function (x) { return x.ok; })) bumpVer_(); } catch (e) {}
+    try { if (cacheThumbs_(60000).saved) bumpVer_(); } catch (e) { Logger.log('cacheThumbs: ' + e); }
   }
   warmCache();
 }
@@ -1441,7 +1490,8 @@ function fillPosts_(ids, max) {
       try { b = JSON.parse(rs.getContentText() || '{}'); } catch (e) {}
       if (b.error || !b.created_time) { map[x.id] = { story_id: x.id, page_id: x.pid, created: '', title: '', picture: '', url: '', status: 'error', updated_at: now_(), ihash: str_((map[x.id] || {}).ihash) }; return; }
       const first = str_(b.message, 2000).split(/\n/).filter(function (l) { return l.trim(); })[0] || '';
-      map[x.id] = { story_id: x.id, page_id: x.pid, created: fmtDate_(new Date(b.created_time)), title: str_(first, 300), picture: str_(b.full_picture, 2000),
+      const old = str_((map[x.id] || {}).picture, 2000);
+      map[x.id] = { story_id: x.id, page_id: x.pid, created: fmtDate_(new Date(b.created_time)), title: str_(first, 300), picture: isCachedImg_(old) ? old : str_(b.full_picture, 2000),
         url: str_(b.permalink_url, 500), status: 'ok', updated_at: now_(), ihash: str_((map[x.id] || {}).ihash) };
     });
     Utilities.sleep(1000);
