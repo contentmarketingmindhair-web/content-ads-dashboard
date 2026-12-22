@@ -1171,7 +1171,9 @@ function renderFix() {
   const okA = o => !adm || (nick(o) || 'ยังไม่มีคนรับ') === adm;
   const waitAll = paid.filter(o => o.owner && !o.conv), lost = paid.filter(o => !o.owner), noOrdAll = r.noOrder;
   fillSelect($('#fxAdmin'), [...new Set([...waitAll, ...noOrdAll].map(o => nick(o.owner) || 'ยังไม่มีคนรับ'))].sort().map(n => [n, n]), adm);
-  const wait = waitAll.filter(o => okA(o.owner)), noOrd = noOrdAll.filter(l => okA(l.owner)), lostV = adm || bk ? [] : lost;
+  // หาแชตไม่เจอ: แอดมินรับจองเห็นรายชื่อทุกคน (ดูอย่างเดียว) และส่งหลักฐานได้
+  const wait = waitAll.filter(o => okA(o.owner)), noOrd = noOrdAll.filter(l => okA(l.owner)), lostV = adm ? [] : bk ? (r.lostList || []) : lost;
+  const appr = !!(D.me && D.me.approver), claims = r.claims || [];
   $('#fxTitle').textContent = `${bk ? 'ต้องแก้ไข (ของฉัน)' : 'ต้องแก้ไข'} · ${mLong(m)}${pg ? ' · ' + pname(pg) : ''}${adm ? ' · ' + adm : ''}`;
   const dd = x => dLabel(x.slice(0, 10)), who = o => esc(nick(o) || 'ยังไม่มีคนรับ'), br = id => pg ? '' : ' · ' + esc(pname(id));
   const grp = (tone, title, how, items) => `<details class="fix ${tone}" open><summary><b>${title}</b><span class="cnt">${fmt(items.length)}</span></summary><p class="how">${how}</p><ul>${items.join('')}</ul></details>`;
@@ -1182,17 +1184,67 @@ function renderFix() {
     'กด "เปิดแชต" แล้วกด "ส่งข้อความ" ในหน้าคำสั่งซื้อ จากนั้นเปลี่ยนระยะของแชตเป็น "สร้างคอนเวอร์ชั่นแล้ว"',
     wait.map(o => item(o.name, `${who(o.owner)} · ${esc(dd(o.at))} · ${fmt(o.amount)} คน${br(o.page_id)}`, ordBtn(o, 'เปิดแชต'))));
   if (lostV.length) h += grp('bad', `ชำระแล้ว แต่หาแชตในศูนย์ข้อมูลไม่เจอ (ยังไม่นับ ${fmt(ppl(lostV))} คน)`,
-    'ชื่อในคำสั่งซื้อไม่ตรงกับชื่อแชต หรือยังไม่ได้อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าล่าสุด กด "เปิดคำสั่งซื้อ" แล้วกด "ส่งข้อความ" เพื่อดูแชตของลูกค้าคนนี้',
-    lostV.map(o => item(o.name, `${esc(dd(o.at))} · ${fmt(o.amount)} คน · #${esc(o.id)}${br(o.page_id)}`, ordBtn(o, 'เปิดคำสั่งซื้อ'))));
-  if (bk && r.lost && r.lost.n) h += `<div class="fix bad lostbox"><b>ชำระแล้ว แต่หาแชตในศูนย์ข้อมูลไม่เจอ (ทุกคนรวมกัน)</b><span class="cnt">${fmt(r.lost.n)}</span><p class="how">ยังไม่นับเป็นยอดจอง ${fmt(r.lost.ppl)} คน ตรวจสอบรายชื่อได้กับหัวหน้าฝ่ายการตลาดเท่านั้น</p></div>`;
+    (bk ? 'รายชื่อของทุกคน ดูได้อย่างเดียว ถ้าเป็นลูกค้าของคุณ (เช่นทักมาทาง IG หรือ LINE) กด "ส่งหลักฐาน" แนบรูปแชตที่ลูกค้าจอง ผู้อนุมัติตรวจแล้วจะนับเป็นยอดของคุณ'
+      : 'ชื่อในคำสั่งซื้อไม่ตรงกับชื่อแชต หรือยังไม่ได้อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าล่าสุด กด "เปิดคำสั่งซื้อ" แล้วกด "ส่งข้อความ" เพื่อดูแชตของลูกค้าคนนี้ ถ้าแอดมินส่งหลักฐานมา จะขึ้นในหัวข้อ "หลักฐานการจอง"'),
+    lostV.map(o => { const c = o.claim, st = c && c.status;
+      const tag = st === 'pending' ? `<span class="tag">รออนุมัติ · ${esc(nick(c.owner) || c.owner)}</span>` : st === 'rejected' ? `<span class="tag bad">ไม่อนุมัติ · ${esc(nick(c.owner) || c.owner)}</span>` : '';
+      const send = bk && (!c || st === 'rejected') ? `<button class="sm pri" data-claim="${esc(o.id)}" data-cname="${esc(o.name)}">ส่งหลักฐาน</button>` : '';
+      return item(o.name, `${esc(dd(o.at))} · ${fmt(o.amount)} คน · #${esc(o.id)}${br(o.page_id)} ${tag}`, (bk ? '' : ordBtn(o, 'เปิดคำสั่งซื้อ')) + send); }));
+  // หลักฐานการจอง: ผู้อนุมัติเห็นทุกคน กดอนุมัติ/ไม่อนุมัติ/ยกเลิกได้ แอดมินคนอื่นเห็นเฉพาะที่ตัวเองส่ง
+  const ST = {pending: 'รออนุมัติ', approved: 'อนุมัติแล้ว', rejected: 'ไม่อนุมัติ'}, srcTh = {ads: 'มาจากแอด', organic: 'ทักมาเอง'};
+  const cl = claims.filter(c => !pg || c.page_id === pg).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.created_at.localeCompare(a.created_at));
+  if (cl.length) h += grp('info', appr ? `หลักฐานการจอง (รออนุมัติ ${fmt(cl.filter(c => c.status === 'pending').length)})` : 'หลักฐานที่ฉันส่ง',
+    appr ? 'กด "ดูรูป" ตรวจว่าลูกค้าจองจริง แล้วกด "อนุมัติ" ระบบจะนับเป็นยอดของแอดมินที่ส่ง ถ้ากดผิด กด "ยกเลิก" ได้ รายการจะกลับไปรออนุมัติ' : 'ผู้อนุมัติจะตรวจรูปแล้วกดอนุมัติ อนุมัติแล้วยอดจะเข้าเป็นของคุณ',
+    cl.map(c => item(c.name || ('#' + c.order_id), `ส่งโดย ${esc(c.by)} · ${esc(ST[c.status] || c.status)}${c.decided_by ? ' โดย ' + esc(c.decided_by) : ''}${c.amount ? ' · ' + fmt(c.amount) + ' คน' : ''}${srcTh[c.src] ? ' · ' + srcTh[c.src] : ''}${c.note ? ' · ' + esc(c.note) : ''} · #${esc(c.order_id)}${br(c.page_id)}`,
+      `<button class="sm" data-kimg="${esc(c.claim_id)}">ดูรูป</button>` + (!appr ? '' : c.status === 'pending'
+        ? `<button class="sm pri" data-kact="approve" data-kid="${esc(c.claim_id)}">อนุมัติ</button><button class="sm" data-kact="reject" data-kid="${esc(c.claim_id)}">ไม่อนุมัติ</button>`
+        : `<button class="sm" data-kact="undo" data-kid="${esc(c.claim_id)}">ยกเลิก${c.status === 'approved' ? 'การอนุมัติ' : ''}</button>`)) + `<div class="kimgs" id="ki-${esc(c.claim_id)}" hidden></div>`));
   if (noOrd.length) h += grp('info', 'แชตเปลี่ยนระยะแล้ว แต่ยังไม่มีคำสั่งซื้อ',
     (bk ? 'อาจลืมสร้างคำสั่งซื้อ หรือระบบยังไม่ได้รับรายการคำสั่งซื้อล่าสุด' : 'แอดมินอาจลืมสร้างคำสั่งซื้อ หรือยังไม่ได้วางคำสั่งซื้อของช่วงนี้ในเมนู "คำสั่งซื้อ"') + ' กด "เปิดกล่องข้อความ" แล้วค้นหาชื่อลูกค้า (กด "คัดลอกชื่อ" ไว้วางในช่องค้นหา)',
     noOrd.map(l => item(l.name, `${who(l.owner)} · ทักมา ${esc(dd(l.at))}${br(l.page_id)}`,
       `<button class="sm cp" data-cp="${esc(l.name)}">คัดลอกชื่อ</button><a class="btn sm" href="${inboxUrl(l.page_id)}" target="_blank" rel="noopener">เปิดกล่องข้อความ</a>`)));
   $('#fxBox').innerHTML = h || `<div class="empty">${r.orders.length || r.noOrder.length || bk ? 'ไม่มีรายการที่ต้องแก้ไข 🎉' : 'ยังไม่มีคำสั่งซื้อของเดือนนี้ วางรายการในเมนู "คำสั่งซื้อ" ก่อน'}</div>`;
+  $('#fxBox').querySelectorAll('[data-claim]').forEach(b => b.onclick = () => openClaim(b.dataset.claim, b.dataset.cname));
+  $('#fxBox').querySelectorAll('[data-kimg]').forEach(b => b.onclick = async () => {
+    const box = $('#ki-' + b.dataset.kimg); if (!box) return;
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false; box.textContent = 'กำลังโหลดรูป…';
+    try { const imgs = await api('claimImage', {claim_id: b.dataset.kimg}); box.innerHTML = imgs.map(u => `<img src="${u}" alt="หลักฐาน">`).join('') || 'ไม่มีรูป'; }
+    catch (e) { box.textContent = 'โหลดรูปไม่ได้: ' + e.message; }
+  });
+  $('#fxBox').querySelectorAll('[data-kact]').forEach(b => b.onclick = async () => {
+    const act = b.dataset.kact; b.disabled = true;
+    try { await api('decideClaim', {claim_id: b.dataset.kid, action: act}); toast(act === 'approve' ? 'อนุมัติแล้ว นับเป็นยอดของแอดมินที่ส่ง' : act === 'reject' ? 'ไม่อนุมัติแล้ว' : 'ยกเลิกแล้ว กลับไปรออนุมัติ'); for (const k in BOOK) delete BOOK[k]; memo.clear(); loadFix(); }
+    catch (e) { toast('ทำไม่สำเร็จ: ' + e.message); b.disabled = false; }
+  });
   $('#fxBox').querySelectorAll('button.cp').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.cp); b.textContent = 'คัดลอกแล้ว'; } catch { b.textContent = b.dataset.cp; } setTimeout(() => b.textContent = 'คัดลอกชื่อ', 1800); });
 }
 $('#fxMonth').onchange = $('#fxBranch').onchange = () => { $('#fxAdmin').value = ''; loadFix(); };
+/* ส่งหลักฐานการจอง: ย่อรูปเป็น JPEG ไม่เกิน 1280px ในเครื่อง แล้วส่งเข้า Drive ของระบบ (ไม่เปิดให้คนนอกดู) */
+let kOrder = '';
+function openClaim(id, name) {
+  kOrder = id; $('#kSub').textContent = `${name} · คำสั่งซื้อ #${id}`;
+  $('#kFiles').value = ''; $('#kNote').value = ''; $('#kSrc').value = ''; $('#kMsg').textContent = ''; $('#kGo').disabled = false; $('#kDlg').showModal();
+}
+function shrinkImg(f) {
+  return new Promise((ok, bad) => { const u = URL.createObjectURL(f), im = new Image();
+    im.onload = () => { const k = Math.min(1, 1280 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', 0.82)); };
+    im.onerror = () => { URL.revokeObjectURL(u); bad(new Error('เปิดรูป ' + f.name + ' ไม่ได้')); }; im.src = u; });
+}
+$('#kClose').onclick = () => $('#kDlg').close();
+$('#kGo').onclick = async e => {
+  e.preventDefault();
+  const fs = [...$('#kFiles').files].filter(f => /^image\//.test(f.type)).slice(0, 5);
+  if (!fs.length) { $('#kMsg').textContent = 'แนบรูปแชตที่ลูกค้าจองอย่างน้อย 1 รูป'; return; }
+  $('#kGo').disabled = true; $('#kMsg').textContent = 'กำลังส่ง…';
+  try {
+    const images = []; for (const f of fs) images.push(await shrinkImg(f));
+    await api('claimOrder', {order_id: kOrder, src: $('#kSrc').value, note: $('#kNote').value.trim(), images});
+    $('#kDlg').close(); toast('ส่งหลักฐานแล้ว รอผู้อนุมัติตรวจ'); for (const k in BOOK) delete BOOK[k]; memo.clear(); loadFix();
+  } catch (err) { $('#kMsg').textContent = 'ส่งไม่สำเร็จ: ' + err.message; $('#kGo').disabled = false; }
+};
 $('#fxAdmin').onchange = renderFix;
 /* แปลงข้อความที่คัดลอกจากหน้าคำสั่งซื้อ: ชื่อ / #เลข / วันที่ / สถานะ / ฿จำนวน */
 const TH_MON = {'ม.ค.': 1, 'ก.พ.': 2, 'มี.ค.': 3, 'เม.ย.': 4, 'พ.ค.': 5, 'มิ.ย.': 6, 'ก.ค.': 7, 'ส.ค.': 8, 'ก.ย.': 9, 'ต.ค.': 10, 'พ.ย.': 11, 'ธ.ค.': 12};
