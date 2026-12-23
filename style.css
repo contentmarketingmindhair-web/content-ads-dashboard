@@ -408,3 +408,4 @@ select.oown{font-size:12px;padding:2px 6px;min-height:28px;margin-top:4px;max-wi
 .cbulk b{color:var(--acc)}.cbulk small{margin-left:auto}
 .cbulk.danger{border-color:light-dark(#dc2626,#f87171);background:light-dark(#fef2f2,#2a1414)}
 .cbulk.danger small{color:light-dark(#b91c1c,#fca5a5)}
+.mrange{display:contents}.mrange[hidden]{display:none}.mrange label{flex:1 1 140px}
