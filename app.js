@@ -1206,7 +1206,7 @@ let bookSeq = {};
 function loadBook(m) {
   if (!m || BOOK[m] || bookSeq[m]) return;
   bookSeq[m] = 1;
-  capi('leadCases', caseArg(m, '')).then(r => { BOOK[m] = r; renderLeads(); renderDash(); }).catch(() => {}).finally(() => { bookSeq[m] = 0; });
+  capi('leadCases', caseArg(m, '')).then(r => { BOOK[m] = r; notifyClaims(r); renderLeads(); renderDash(); }).catch(() => {}).finally(() => { bookSeq[m] = 0; });
 }
 /* แถวสรุปลูกค้า (เดือน, สาขา, แอดมิน, แหล่ง) โดย "จองแล้ว" ของสาขาที่มีคำสั่งซื้อ = จำนวนคนจากคำสั่งซื้อที่นับเป็นยอดจอง */
 function leadsB(m, pg) {
@@ -1288,8 +1288,20 @@ function renderFixMenu() {
 async function loadFix() {
   const m = mOf('fx'), pg = $('#fxBranch').value, my = ++fixSeq;
   if (!m) return;
-  try { const r = await capi('leadCases', caseArg(m, pg)); if (my === fixSeq) { fixData = {r, m, pg}; renderFix(); } }
+  try { const r = await capi('leadCases', caseArg(m, pg)); if (my === fixSeq) { fixData = {r, m, pg}; notifyClaims(r); renderFix(); } }
   catch (e) { if (my === fixSeq) $('#fxBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
+}
+// แจ้งแอดมินที่ส่งหลักฐาน เมื่อผู้อนุมัติตัดสินแล้ว (แจ้งครั้งเดียวต่อการตัดสิน จำไว้ในเครื่อง)
+function notifyClaims(r) {
+  if (!isBk() || !r || !r.claims) return;
+  const me = D.me && D.me.name, seen = new Set(JSON.parse(localStorage.getItem('cad_claim_seen') || '[]'));
+  const fresh = r.claims.filter(c => c.by === me && c.status !== 'pending' && c.decided_at && !seen.has(c.claim_id + '|' + c.decided_at));
+  if (!fresh.length) return;
+  const ok = fresh.filter(c => c.status === 'approved').map(c => c.name || '#' + c.order_id), no = fresh.filter(c => c.status === 'rejected').map(c => c.name || '#' + c.order_id);
+  const box = $('#claimNote') || Object.assign(document.createElement('div'), {id: 'claimNote', className: 'claimnote'});
+  box.innerHTML = (ok.length ? `<p>✅ หลักฐานอนุมัติแล้ว นับเป็นยอดของคุณ: <b>${ok.map(esc).join(', ')}</b></p>` : '') + (no.length ? `<p>❌ หลักฐานไม่อนุมัติ ส่งใหม่ได้ในเมนู "ต้องแก้ไข": <b>${no.map(esc).join(', ')}</b></p>` : '') + '<button class="sm">รับทราบ</button>';
+  box.querySelector('button').onclick = () => { fresh.forEach(c => seen.add(c.claim_id + '|' + c.decided_at)); localStorage.setItem('cad_claim_seen', JSON.stringify([...seen].slice(-300))); box.remove(); };
+  if (!box.isConnected) document.querySelector('main').prepend(box);
 }
 function renderFix() {
   if (!fixData) return;
@@ -1297,10 +1309,11 @@ function renderFix() {
   $('#fxAdminL').hidden = bk;
   const paid = r.orders.filter(o => PAID(o.status)), ppl = xs => xs.reduce((t, o) => t + num(o.amount), 0);
   const okA = o => !adm || (nick(o) || 'ยังไม่มีคนรับ') === adm;
-  const waitAll = paid.filter(o => o.owner && !o.conv), lost = paid.filter(o => !o.owner), noOrdAll = r.noOrder;
+  const okC = x => !(x.claim && x.claim.status === 'approved');  // อนุมัติแล้ว = นับยอดแล้ว เอาออกจากแถบ ยกเลิกอนุมัติแล้วกลับมาเอง
+  const waitAll = paid.filter(o => o.owner && !o.conv && okC(o)), lost = paid.filter(o => !o.owner && okC(o)), noOrdAll = r.noOrder.filter(okC);
   fillSelect($('#fxAdmin'), [...new Set([...waitAll, ...noOrdAll].map(o => nick(o.owner) || 'ยังไม่มีคนรับ'))].sort().map(n => [n, n]), adm);
   // หาแชตไม่เจอ: แอดมินรับจองเห็นรายชื่อทุกคน (ดูอย่างเดียว) และส่งหลักฐานได้
-  const lostL = bk ? (r.lostList || []) : [], freeV = adm ? [] : lostL.filter(o => o.free).map(o => ({...o, owner: 'Unassigned'}));
+  const lostL = bk ? (r.lostList || []).filter(okC) : [], freeV = adm ? [] : lostL.filter(o => o.free).map(o => ({...o, owner: 'Unassigned'}));
   const wait = [...waitAll.filter(o => okA(o.owner)), ...freeV], noOrd = noOrdAll.filter(l => okA(l.owner)), lostV = adm ? [] : bk ? lostL.filter(o => !o.free) : lost;
   const appr = !!(D.me && D.me.approver), claims = r.claims || [];
   $('#fxTitle').textContent = `${bk ? 'ต้องแก้ไข (ของฉัน)' : 'ต้องแก้ไข'} · ${mLong(m)}${pg ? ' · ' + pname(pg) : ''}${adm ? ' · ' + adm : ''}`;
@@ -1322,12 +1335,16 @@ function renderFix() {
   // หลักฐานการจอง: ผู้อนุมัติเห็นทุกคน กดอนุมัติ/ไม่อนุมัติ/ยกเลิกได้ แอดมินคนอื่นเห็นเฉพาะที่ตัวเองส่ง
   const ST = {pending: 'รออนุมัติ', approved: 'อนุมัติแล้ว', rejected: 'ไม่อนุมัติ'}, srcTh = {ads: 'มาจากแอด', organic: 'ทักมาเอง'};
   const cl = claims.filter(c => !pg || c.page_id === pg).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.created_at.localeCompare(a.created_at));
-  if (cl.length) h += grp('info', appr ? `หลักฐานการจอง (รออนุมัติ ${fmt(cl.filter(c => c.status === 'pending').length)})` : 'หลักฐานที่ฉันส่ง',
+  let kItem;
+  const clDone = appr ? cl.filter(c => c.status !== 'pending') : [];
+  if (appr) cl.splice(0, cl.length, ...cl.filter(c => c.status === 'pending'));
+  if (cl.length || clDone.length) h += (g => cl.length ? g : '')(grp('info', appr ? `หลักฐานการจอง (รออนุมัติ ${fmt(cl.filter(c => c.status === 'pending').length)})` : 'หลักฐานที่ฉันส่ง',
     appr ? 'กด "ดูรูป" ตรวจว่าลูกค้าจองจริง แล้วกด "อนุมัติ" ระบบจะนับเป็นยอดของแอดมินที่ส่ง ถ้ากดผิด กด "ยกเลิก" ได้ รายการจะกลับไปรออนุมัติ' : 'ผู้อนุมัติจะตรวจรูปแล้วกดอนุมัติ อนุมัติแล้วยอดจะเข้าเป็นของคุณ',
-    cl.map(c => item(c.name || ('#' + c.order_id), (c.kind === 'lead' ? 'แชตไม่มีคำสั่งซื้อ · ' : '') + `ส่งโดย ${esc(c.by)} · ${esc(ST[c.status] || c.status)}${c.decided_by ? ' โดย ' + esc(c.decided_by) : ''}${c.amount ? ' · ' + fmt(c.amount) + ' คน' : ''}${srcTh[c.src] ? ' · ' + srcTh[c.src] : ''}${c.note ? ' · ' + esc(c.note) : ''} · #${esc(c.order_id)}${br(c.page_id)}`,
+    cl.map(kItem = c => item(c.name || ('#' + c.order_id), (c.kind === 'lead' ? 'แชตไม่มีคำสั่งซื้อ · ' : '') + `ส่งโดย ${esc(c.by)} · ${esc(ST[c.status] || c.status)}${c.decided_by ? ' โดย ' + esc(c.decided_by) : ''}${c.amount ? ' · ' + fmt(c.amount) + ' คน' : ''}${srcTh[c.src] ? ' · ' + srcTh[c.src] : ''}${c.note ? ' · ' + esc(c.note) : ''} · #${esc(c.order_id)}${br(c.page_id)}`,
       `<button class="sm" data-kimg="${esc(c.claim_id)}">ดูรูป</button>` + (!appr ? '' : c.status === 'pending'
         ? `<button class="sm pri" data-kact="approve" data-kid="${esc(c.claim_id)}">อนุมัติ</button><button class="sm" data-kact="reject" data-kid="${esc(c.claim_id)}">ไม่อนุมัติ</button>`
-        : `<button class="sm" data-kact="undo" data-kid="${esc(c.claim_id)}">ยกเลิก${c.status === 'approved' ? 'การอนุมัติ' : ''}</button>`)) + `<div class="kimgs" id="ki-${esc(c.claim_id)}" hidden></div>`));
+        : `<button class="sm" data-kact="undo" data-kid="${esc(c.claim_id)}">ยกเลิก${c.status === 'approved' ? 'การอนุมัติ' : ''}</button>`)) + `<div class="kimgs" id="ki-${esc(c.claim_id)}" hidden></div>`)));
+  if (clDone.length && kItem) h += grp('info', 'หลักฐานที่ตัดสินแล้ว', 'อนุมัติแล้วนับเป็นยอดของแอดมินที่ส่ง และเอาออกจากแถบด้านบนแล้ว ถ้ากด "ยกเลิกการอนุมัติ" รายการจะกลับไปอยู่แถบเดิมและรออนุมัติใหม่', clDone.map(kItem)).replace(' open>', '>');
   if (noOrd.length) h += grp('info', 'แชตเปลี่ยนระยะแล้ว แต่ยังไม่มีคำสั่งซื้อ',
     (bk ? 'อาจลืมสร้างคำสั่งซื้อ หรือระบบยังไม่ได้รับรายการคำสั่งซื้อล่าสุด' : 'แอดมินอาจลืมสร้างคำสั่งซื้อ หรือยังไม่ได้วางคำสั่งซื้อของช่วงนี้ในเมนู "คำสั่งซื้อ"') + ' กด "เปิดกล่องข้อความ" แล้วค้นหาชื่อลูกค้า (กด "คัดลอกชื่อ" ไว้วางในช่องค้นหา)' + (bk ? ' ถ้าสร้างคำสั่งซื้อไม่ได้ (เช่นแชตจาก IG) กด "ส่งหลักฐาน" แนบรูปแชตที่ลูกค้าจองและใส่จำนวนคน' : ''),
     noOrd.map(l => item(l.name, `${who(l.owner)} · ทักมา ${esc(dd(l.at))}${br(l.page_id)}${kTag(l.claim)}`,
