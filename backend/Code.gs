@@ -761,7 +761,11 @@ function claimImage(o) {
 function leadCases(o) { const f = leadCasesFull_(o); return isBooking_() ? bookingCases_(f) : f; }
 function leadCasesFull_(o) {
   o = o || {}; const m = str_(o.month, 7), pg = mainPage_(o.page_id);
-  if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('เดือนไม่ถูกต้อง');
+  // ช่วงวันที่เลือกเอง (from/to = yyyy-mm-dd) ใช้แทนเดือน
+  const rF = str_(o.from, 10), rT = str_(o.to, 10), isR = /^\d{4}-\d{2}-\d{2}$/.test(rF) && /^\d{4}-\d{2}-\d{2}$/.test(rT);
+  if (isR && rF > rT) throw new Error('วันเริ่มต้องไม่เกินวันจบ');
+  if (!isR && !/^\d{4}-\d{2}$/.test(m)) throw new Error('เดือนไม่ถูกต้อง');
+  const inP = function (month, date) { if (!isR) return str_(month) === m; const d = str_(date).slice(0, 10); return d >= rF && d <= rT; };
   const norm = function (x) { return str_(x, 120).toLowerCase().replace(/\s+/g, ' '); };
   const os = ss_().getSheetByName('Orders') ? rows_('Orders') : [];
   const allLeads = ss_().getSheetByName('Leads') ? rows_('Leads') : [];
@@ -769,7 +773,7 @@ function leadCasesFull_(o) {
   const byName = {};
   leads.forEach(function (l) { const k = str_(l.page_id) + '|' + norm(l.name); (byName[k] = byName[k] || []).push(l); });
   const used = {}, orders = [], toLock = [], srcFill = [];
-  os.filter(function (x) { return str_(x.month) === m && (!pg || str_(x.page_id) === pg); }).forEach(function (x) {
+  os.filter(function (x) { return inP(x.month, x.created) && (!pg || str_(x.page_id) === pg); }).forEach(function (x) {
     const cands = byName[str_(x.page_id) + '|' + norm(x.name)] || [], at = str_(x.created);
     // ลูกค้าที่ทักมาก่อนสร้างคำสั่งซื้อ และใกล้ที่สุด
     // เลือกแชตที่สร้างคอนเวอร์ชั่นแล้วก่อน แล้วค่อยแชตล่าสุดที่ทักมาก่อนสร้างคำสั่งซื้อ
@@ -807,7 +811,7 @@ function leadCasesFull_(o) {
   }
   const noOrder = leads.filter(function (l) {
     const conv = String(l.conv) === '1' || String(l.conv).toUpperCase() === 'TRUE';
-    return conv && str_(l.month) === m && !used[str_(l.key)];
+    return conv && inP(l.month, l.created) && !used[str_(l.key)];
   }).map(function (l) { return { key: str_(l.key), page_id: str_(l.page_id), name: str_(l.name), at: str_(l.created), owner: str_(l.owner), src: leadSrc_(l.source) }; });
   const info = {};
   os.forEach(function (x) { const p = str_(x.page_id), i = info[p] || (info[p] = { n: 0, last: '' }); i.n++; if (str_(x.created) > i.last) i.last = str_(x.created); });
@@ -815,16 +819,36 @@ function leadCasesFull_(o) {
   // ยอดจองจากแอดที่ Meta นับเอง (มูลค่าการซื้อ 1 บาท = 1 คน) ไว้เทียบ
   const meta = {};
   if (ss_().getSheetByName('AdStats')) rows_('AdStats').forEach(function (a) {
-    if (str_(a.month) !== m) return; const p = mainPage_(a.page_id); if (pg && p !== pg) return;
+    if (!inP(a.month, ymd_(a.date))) return; const p = mainPage_(a.page_id); if (pg && p !== pg) return;
     meta[p] = (meta[p] || 0) + num_(a.bookings);
   });
   // หลักฐานการจองของเดือนนี้ (ล่าสุดต่อคำสั่งซื้อ)
-  const claims = claimsOfMonth_(m, pg), cBy = {};
+  let claims;
+  if (!isR) claims = claimsOfMonth_(m, pg);
+  else {  // ช่วงวันที่: หลักฐานของคำสั่งซื้อ/แชตที่อยู่ในช่วงนี้
+    const ids = {}; orders.forEach(function (x) { ids[x.id] = 1; }); noOrder.forEach(function (l) { ids['L' + l.key] = 1; });
+    const ms = {}; for (let d = new Date(rF.slice(0, 7) + '-01T00:00:00'); fmtDate_(d).slice(0, 7) <= rT.slice(0, 7); d.setMonth(d.getMonth() + 1)) ms[fmtDate_(d).slice(0, 7)] = 1;
+    claims = [];
+    Object.keys(ms).forEach(function (mm) { claimsOfMonth_(mm, pg).forEach(function (c) { if (ids[c.order_id]) claims.push(c); }); });
+  }
+  const cBy = {};
   claims.forEach(function (c) { cBy[c.order_id] = c; });
   orders.forEach(function (o) { if (cBy[o.id]) o.claim = cBy[o.id]; });
   noOrder.forEach(function (l) { if (cBy['L' + l.key]) l.claim = cBy['L' + l.key]; });
   claims.forEach(function (c) { const o = orders.filter(function (x) { return x.id === c.order_id; })[0]; if (o) { c.name = c.name || o.name; c.amount = o.amount; c.at = o.at; } });
-  return { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta, claims: claims };
+  const out = { orders: orders, noOrder: noOrder, info: info, named: Object.keys(named), meta: meta, claims: claims };
+  if (isR) {  // ลูกค้าที่ทักมาในช่วงนี้ รวมต่อ (เพจ, แอดมิน, แหล่ง) แทนข้อมูลรายเดือน
+    const key = 'R:' + rF + ':' + rT, agg = {};
+    allLeads.forEach(function (l) {
+      const pid = str_(l.page_id), d = str_(l.created).slice(0, 10);
+      if (d < rF || d > rT || (pg && pid !== pg)) return;
+      const owner = str_(l.owner) || 'Unassigned', src = leadSrc_(l.source), k = pid + '|' + owner + '|' + src;
+      const a = agg[k] || (agg[k] = { month: key, page_id: pid, owner: owner, src: src, leads: 0, conv: 0 });
+      a.leads++; if (String(l.conv) === '1' || l.conv === true || String(l.conv).toUpperCase() === 'TRUE') a.conv++;
+    });
+    out.agg = Object.keys(agg).map(function (k) { return agg[k]; });
+  }
+  return out;
 }
 // แอดมินรับจอง: รายชื่อเฉพาะของตัวเอง ของคนอื่นเหลือแค่ยอดจองรวมต่อสาขา คำสั่งซื้อที่หาแชตไม่เจอเหลือแค่จำนวน
 function bookingCases_(f) {
@@ -843,7 +867,13 @@ function bookingCases_(f) {
     return { orders: f.orders.filter(function (o) { return isMine_(o.owner); }), noOrder: f.noOrder.filter(function (l) { return isMine_(l.owner); }),
       others: Object.keys(others).map(function (k) { const p = k.split('|'); return { page_id: p[0], src: p[1], ppl: others[k] }; }),
       lost: lost, lostList: lostList, info: f.info, named: f.named, me: CURRENT_.owner, meta: f.meta,
-      claims: (f.claims || []).filter(function (c) { return appr || isMine_(c.owner); }) };
+      claims: (f.claims || []).filter(function (c) { return appr || isMine_(c.owner); }),
+      agg: f.agg ? (function () {  // ช่วงวันที่: ของคนอื่นรวมเป็น "อื่นๆ"
+        const g = {};
+        f.agg.forEach(function (r) { const ow = isMine_(r.owner) ? r.owner : OTHERS_, k = r.page_id + '|' + ow + '|' + r.src;
+          const a = g[k] || (g[k] = { month: r.month, page_id: r.page_id, owner: ow, src: r.src, leads: 0, conv: 0 }); a.leads += r.leads; a.conv += r.conv; });
+        return Object.keys(g).map(function (k) { return g[k]; });
+      })() : undefined };
 }
 
 // ---------------- ดึงผลแอดจาก Meta (ทาง B) ----------------

@@ -10,7 +10,10 @@ const fmt = n => Math.round(n).toLocaleString('th-TH');
 const baht = n => n == null ? '–' : '฿' + (Math.abs(n) < 100 && n % 1 ? n.toLocaleString('th-TH', {maximumFractionDigits: 2}) : fmt(n));
 const ymd = s => s.split('-').map(Number);
 const mLabel = m => { const [y, mo] = ymd(m); return new Date(y, mo - 1, 1).toLocaleDateString('th-TH', {month: 'short', year: '2-digit'}); };
-const mLong = m => { const [y, mo] = ymd(m); return new Date(y, mo - 1, 1).toLocaleDateString('th-TH', {month: 'long', year: 'numeric'}); };
+/* ช่วงวันที่เลือกเอง แทนเดือน: 'R:yyyy-mm-dd:yyyy-mm-dd' */
+const isR = m => typeof m === 'string' && m.startsWith('R:');
+const rDay = d => new Date(d + 'T00:00').toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: '2-digit'});
+const mLong = m => { if (isR(m)) { const [, f, t] = m.split(':'); return f === t ? rDay(f) : `${rDay(f)} – ${rDay(t)}`; } const [y, mo] = ymd(m); return new Date(y, mo - 1, 1).toLocaleDateString('th-TH', {month: 'long', year: 'numeric'}); };
 const dLabel = d => { if (!d) return ''; const [y, m, dd] = ymd(d); return new Date(y, m - 1, dd).toLocaleDateString('th-TH', {day: 'numeric', month: 'short'}); };
 const prevMonth = (m, k = 1) => { const [y, mo] = ymd(m); const d = new Date(y, mo - 1 - k, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const safeUrl = u => /^https:\/\//i.test(u || '') ? u : '';
@@ -169,6 +172,26 @@ function fillSelect(sel, opts, keep) {
   sel.innerHTML = head + opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
   if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
 }
+/* ตัวเลือกเดือน + "กำหนดช่วงเอง" (มีช่องวันเริ่ม/วันจบ #<p>From #<p>To ต่อท้าย) */
+const R_OPT = ['__r', 'กำหนดช่วงเอง…'];
+function mOf(p) {
+  const v = $('#' + p + 'Month').value; $('#' + p + 'Range').hidden = v !== '__r';
+  if (v !== '__r') return v;
+  const f = $('#' + p + 'From').value, t = $('#' + p + 'To').value;
+  return f && t ? 'R:' + (f <= t ? f + ':' + t : t + ':' + f) : '';
+}
+function rangeInit(p, reload) {
+  const sel = $('#' + p + 'Month'), prev = {v: sel.value};
+  sel.addEventListener('change', () => {
+    if (sel.value === '__r' && !$('#' + p + 'From').value) {
+      const m = /^\d{4}-\d{2}$/.test(prev.v) ? prev.v : thisMonth();
+      $('#' + p + 'From').value = m + '-01'; $('#' + p + 'To').value = m === thisMonth() ? today() : lastDay(m);
+    }
+    prev.v = sel.value;
+  }, true);
+  $('#' + p + 'From').onchange = $('#' + p + 'To').onchange = reload;
+}
+const caseArg = (m, pg) => isR(m) ? {month: '', from: m.slice(2, 12), to: m.slice(13, 23), page_id: pg} : {month: m, page_id: pg};
 const stTag = s => `<span class="tag ${s === 'กำลังยิง' ? 'go' : s === 'เลือกยิงแล้ว' ? 'pick' : s === 'รอยิงแอด' ? 'wait' : s === 'หยุดยิง' ? 'stop' : ''}">${esc(s || 'รอยิงแอด')}</span>`;
 function chg(cur, prev, better = 'up') {
   if (cur == null || !prev) return '';
@@ -1124,14 +1147,14 @@ $('#rTbl').onclick = e => {
 // ชื่อในเฟซบุ๊ก (คำแรก) → ชื่อเล่นแอดมิน เพิ่มแอดมินใหม่ที่นี่
 const ADMIN_NICK = {faii: 'ฝ้าย', boling: 'โบ', looknam: 'น้ำ', aoy: 'ออย', 'วรรษมน': 'แพรว', pichada: 'ฟิลม์'};
 const nick = o => o === 'Unassigned' ? '' : ADMIN_NICK[String(o).trim().split(/\s+/)[0].toLowerCase()] || o;
-const leadsIn = (m, pg) => (D.leads || []).filter(x => x.month === m && (!pg || x.page_id === pg));
+const leadsIn = (m, pg) => (isR(m) ? ((BOOK[m] || {}).agg || []) : (D.leads || [])).filter(x => x.month === m && (!pg || x.page_id === pg));
 const organicConv = (m, pg) => leadsB(m, pg).filter(x => x.src === 'organic').reduce((t, x) => t + num(x.conv), 0);
 function renderLeads() {
   const ms = [...new Set([...monthsAll(), ...(D.leads || []).map(x => x.month)])].sort().reverse();
-  fillSelect($('#lMonth'), ms.map(m => [m, mLong(m)]), $('#lMonth').value || ms[0]);
+  fillSelect($('#lMonth'), [...ms.map(m => [m, mLong(m)]), R_OPT], $('#lMonth').value || ms[0]);
   fillSelect($('#lPage'), D.pages.map(p => [p.page_id, p.short]));
   fillSelect($('#lUpPage'), D.pages.map(p => [p.page_id, p.short]));
-  const m = $('#lMonth').value, pg = $('#lPage').value, allRows = leadsB(m, pg), rows = isBk() ? allRows.filter(r => r.owner !== 'อื่นๆ') : allRows;
+  const m = mOf('l'), pg = $('#lPage').value, allRows = leadsB(m, pg), rows = isBk() ? allRows.filter(r => r.owner !== 'อื่นๆ') : allRows;
   $('#lUpCard').hidden = isBk();
   loadBook(m);
   const sum = rs => { const a = {leads: 0, conv: 0, ads: 0, org: 0}; for (const r of rs) { a.leads += num(r.leads); a.conv += num(r.conv); a[r.src === 'ads' ? 'ads' : 'org'] += num(r.conv); } return a; };
@@ -1158,7 +1181,7 @@ function renderLeads() {
     : `<tbody><tr><td class="empty">${bk ? 'ยังไม่มีลูกค้าที่คุณดูแลในเดือนนี้' : 'ยังไม่มีข้อมูลของเดือนนี้ อัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าด้านล่าง'}</td></tr></tbody>`;
   // รายสาขา เทียบกับยอดจองจากคำสั่งซื้อ
   const pages = pg ? D.pages.filter(p => p.page_id === pg) : D.pages;
-  const br = pages.map(p => { const rs = leadsB(m, p.page_id); return {p, ...sum(rs), un: sum(rs.filter(r => r.owner === 'Unassigned')), ord: agg(statsIn(m, p.page_id)).bookings, inf: (D.leadsInfo || {})[p.page_id]}; })
+  const br = pages.map(p => { const rs = leadsB(m, p.page_id); return {p, ...sum(rs), un: sum(rs.filter(r => r.owner === 'Unassigned')), ord: isR(m) ? num(((BOOK[m] || {}).meta || {})[p.page_id]) : agg(statsIn(m, p.page_id)).bookings, inf: (D.leadsInfo || {})[p.page_id]}; })
     .sort((a, b) => b.conv - a.conv || b.ord - a.ord);
   $('#lBrTbl').innerHTML = `<thead><tr><th>สาขา</th><th class="n">ลูกค้าที่ทักมา</th><th class="n">จองแล้ว</th><th class="n">จากแอด</th><th class="n">ออร์แกนิก</th>${bk ? '' : '<th class="n">ยังไม่มีคนรับ</th><th class="n">ยอดจองจากคำสั่งซื้อ</th>'}<th>ข้อมูลถึงวันที่</th></tr></thead><tbody>${
     br.map(r => `<tr><td>${esc(r.p.short)}</td><td class="n">${r.inf ? fmt(r.leads) : '-'}</td><td class="n">${r.inf ? fmt(r.conv) : '-'}</td><td class="n">${r.inf ? fmt(r.ads) : '-'}</td><td class="n">${r.inf ? fmt(r.org) : '-'}</td>${bk ? '' : `<td class="n">${r.inf ? fmt(Math.max(0, r.un.leads - r.un.conv)) : '-'}</td><td class="n">${fmt(r.ord)}</td>`}<td>${r.inf ? esc(r.inf.last.slice(0, 10)) : '<span class="mute">ยังไม่เคยอัปโหลด</span>'}</td></tr>`).join('')}</tbody>`;
@@ -1167,7 +1190,7 @@ function renderLeads() {
 let caseSeq = 0, caseQ = '', caseDay = '';
 function renderOrders() {
   const ms = [...new Set([thisMonth(), ...(D.leads || []).map(r => r.month)])].filter(Boolean).sort().reverse();
-  fillSelect($('#oMonth'), ms.map(m => [m, mLong(m)]), $('#oMonth').value || ms[0]);
+  fillSelect($('#oMonth'), [...ms.map(m => [m, mLong(m)]), R_OPT], $('#oMonth').value || ms[0]);
   fillSelect($('#oBranch'), [...D.pages.map(p => [p.page_id, p.short])], $('#oBranch').value);
   fillSelect($('#oPage'), [...D.pages.map(p => [p.page_id, p.short])], $('#oPage').value);
   loadCases();
@@ -1183,7 +1206,7 @@ let bookSeq = {};
 function loadBook(m) {
   if (!m || BOOK[m] || bookSeq[m]) return;
   bookSeq[m] = 1;
-  capi('leadCases', {month: m, page_id: ''}).then(r => { BOOK[m] = r; renderLeads(); renderDash(); }).catch(() => {}).finally(() => { bookSeq[m] = 0; });
+  capi('leadCases', caseArg(m, '')).then(r => { BOOK[m] = r; renderLeads(); renderDash(); }).catch(() => {}).finally(() => { bookSeq[m] = 0; });
 }
 /* แถวสรุปลูกค้า (เดือน, สาขา, แอดมิน, แหล่ง) โดย "จองแล้ว" ของสาขาที่มีคำสั่งซื้อ = จำนวนคนจากคำสั่งซื้อที่นับเป็นยอดจอง */
 function leadsB(m, pg) {
@@ -1197,9 +1220,9 @@ function leadsB(m, pg) {
   return out;
 }
 async function loadCases() {
-  const m = $('#oMonth').value, pg = $('#oBranch').value, my = ++caseSeq;
+  const m = mOf('o'), pg = $('#oBranch').value, my = ++caseSeq;
   if (!m) return;
-  try { const r = await capi('leadCases', {month: m, page_id: pg}); if (my === caseSeq) renderCases(r, m, pg); }
+  try { const r = await capi('leadCases', caseArg(m, pg)); if (my === caseSeq) renderCases(r, m, pg); }
   catch (e) { if (my === caseSeq) $('#oBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
 }
 function renderCases(r, m, pg) {
@@ -1258,14 +1281,14 @@ function renderCases(r, m, pg) {
 let fixSeq = 0, fixData = null;
 function renderFixMenu() {
   const ms = [...new Set([thisMonth(), ...(D.leads || []).map(r => r.month)])].filter(Boolean).sort().reverse();
-  fillSelect($('#fxMonth'), ms.map(m => [m, mLong(m)]), $('#fxMonth').value || ms[0]);
+  fillSelect($('#fxMonth'), [...ms.map(m => [m, mLong(m)]), R_OPT], $('#fxMonth').value || ms[0]);
   fillSelect($('#fxBranch'), D.pages.map(p => [p.page_id, p.short]), $('#fxBranch').value);
   loadFix();
 }
 async function loadFix() {
-  const m = $('#fxMonth').value, pg = $('#fxBranch').value, my = ++fixSeq;
+  const m = mOf('fx'), pg = $('#fxBranch').value, my = ++fixSeq;
   if (!m) return;
-  try { const r = await capi('leadCases', {month: m, page_id: pg}); if (my === fixSeq) { fixData = {r, m, pg}; renderFix(); } }
+  try { const r = await capi('leadCases', caseArg(m, pg)); if (my === fixSeq) { fixData = {r, m, pg}; renderFix(); } }
   catch (e) { if (my === fixSeq) $('#fxBox').innerHTML = `<p class="err">โหลดไม่ได้: ${esc(e.message)}</p>`; }
 }
 function renderFix() {
@@ -1400,6 +1423,7 @@ $('#oGo').onclick = async () => {
   } catch (err) { $('#oMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; $('#oGo').disabled = false; }
 };
 $('#lMonth').onchange = $('#lPage').onchange = () => renderLeads();
+rangeInit('l', () => renderLeads()); rangeInit('o', () => { caseDay = ''; loadCases(); }); rangeInit('fx', () => { $('#fxAdmin').value = ''; loadFix(); });
 let lRows = null;
 function leadDate(v) {
   v = String(v || '').trim();

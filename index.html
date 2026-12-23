@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798016845">
+<link rel="stylesheet" href="style.css?v=1798020693">
 </head>
 <body>
 <header><div class="wrap">
@@ -242,6 +242,7 @@
   <p class="sub">ยอดจองรายแอดมินแต่ละสาขา รวมลูกค้าที่ทักมาเอง (ออร์แกนิก) จากไฟล์ "ศูนย์ข้อมูลลูกค้า" ใน Business Suite</p>
   <div class="bar card tools">
     <label style="flex:1 1 180px">เดือน<select id="lMonth"></select></label>
+    <span class="mrange" id="lRange" hidden><label>ตั้งแต่<input type="date" id="lFrom"></label><label>ถึง<input type="date" id="lTo"></label></span>
     <label style="flex:1 1 180px">สาขา<select id="lPage"><option value="">ทุกสาขา</option></select></label>
   </div>
   <div class="kpis" id="lKpis"></div>
@@ -277,6 +278,7 @@
   <p class="sub">ยอดจองรายคนจากคำสั่งซื้อใน Business Suite จับคู่กับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแลลูกค้าคนไหน</p>
   <div class="bar card tools">
     <label style="flex:1 1 180px">เดือน<select id="oMonth"></select></label>
+    <span class="mrange" id="oRange" hidden><label>ตั้งแต่<input type="date" id="oFrom"></label><label>ถึง<input type="date" id="oTo"></label></span>
     <label style="flex:1 1 180px">สาขา<select id="oBranch"><option value="">ทุกสาขา</option></select></label>
   </div>
   <div class="card panel">
@@ -298,6 +300,7 @@
   <p class="sub">ลูกค้าที่ยังไม่นับเป็นยอดจอง เพราะแชตกับคำสั่งซื้อไม่ตรงกัน กดปุ่มเพื่อเปิดใน Business Suite (คอมหรือมือถือ) แก้เสร็จแล้วอัปโหลดไฟล์ศูนย์ข้อมูลลูกค้าใหม่ในเมนู "แอดมินรับจอง"</p>
   <div class="bar card tools">
     <label style="flex:1 1 160px">เดือน<select id="fxMonth"></select></label>
+    <span class="mrange" id="fxRange" hidden><label>ตั้งแต่<input type="date" id="fxFrom"></label><label>ถึง<input type="date" id="fxTo"></label></span>
     <label style="flex:1 1 160px">สาขา<select id="fxBranch"><option value="">ทุกสาขา</option></select></label>
     <label style="flex:1 1 160px" id="fxAdminL">แอดมิน<select id="fxAdmin"><option value="">ทุกคน</option></select></label>
   </div>
@@ -357,6 +360,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798016845"></script>
+<script src="app.js?v=1798020693"></script>
 </body>
 </html>
