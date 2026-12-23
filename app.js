@@ -773,6 +773,8 @@ function syncSel() {
   document.querySelectorAll('#cList [data-selg]').forEach(b => { const ks = b.dataset.selg.split(','), n = ks.filter(k => SEL.has(k)).length;
     b.checked = n === ks.length; b.indeterminate = n > 0 && n < ks.length; });
   $('#cBulk').hidden = !SEL.size; $('#cBulkN').textContent = fmt(SEL.size);
+  $('#cBulkNote').textContent = $('#cBulkFb').checked ? 'ลบบนเพจแล้วกู้คืนไม่ได้ · โพสต์ไอจีต้องลบเองในแอป' : 'ลบเฉพาะในเว็บ โพสต์บนเพจยังอยู่';
+  $('#cBulk').classList.toggle('danger', $('#cBulkFb').checked);
   const d = $('#cBulkDel'); d.dataset.sure = ''; d.disabled = false; d.textContent = 'ลบที่เลือก';
 }
 $('#cList').addEventListener('change', e => {
@@ -781,15 +783,19 @@ $('#cList').addEventListener('change', e => {
   syncSel();
 });
 $('#cBulkClr').onclick = () => { SEL.clear(); syncSel(); };
+$('#cBulkFb').onchange = syncSel;
 $('#cBulkDel').onclick = async () => {
   const d = $('#cBulkDel'); if (!SEL.size) return;
-  if (d.dataset.sure !== '1') { d.dataset.sure = '1'; d.textContent = `กดอีกครั้งเพื่อลบ ${fmt(SEL.size)} รายการ`; setTimeout(() => { if (d.dataset.sure === '1') { d.dataset.sure = ''; d.textContent = 'ลบที่เลือก'; } }, 4000); return; }
+  const fb = $('#cBulkFb').checked;
+  if (d.dataset.sure !== '1') { d.dataset.sure = '1'; d.textContent = `กดอีกครั้งเพื่อลบ ${fmt(SEL.size)} รายการ${fb ? ' และโพสต์บนเพจ' : ''}`; setTimeout(() => { if (d.dataset.sure === '1') { d.dataset.sure = ''; d.textContent = 'ลบที่เลือก'; } }, 4000); return; }
   const codes = [...SEL]; d.disabled = true; d.textContent = 'กำลังลบ…';
   let r;
-  try { r = await api('deleteContents', codes); }
+  try { r = await api('deleteContents', codes, {fb}); }
   catch (err) { d.disabled = false; d.dataset.sure = ''; d.textContent = 'ลบไม่สำเร็จ ลองใหม่'; toast('ลบไม่สำเร็จ: ' + err.message); return; }
-  const set = new Set(codes); D.contents = D.contents.filter(c => !set.has(c.code)); SEL.clear();
-  toast(`ลบแล้ว ${fmt(r.deleted)} รายการ`); renderAll();
+  const set = new Set(r.codes || codes); D.contents = D.contents.filter(c => !set.has(c.code)); SEL.clear();
+  (r.fb_failed || []).forEach(f => SEL.add(f.code));
+  toast(`ลบแล้ว ${fmt(r.deleted)} รายการ${fb ? ` · ลบบนเพจ ${fmt(r.fb_deleted)} โพสต์` : ''}${r.fb_failed && r.fb_failed.length ? ` · ลบบนเพจไม่ได้ ${r.fb_failed.length} รายการ (${r.fb_failed[0].error}) ยังเลือกค้างไว้` : ''}`);
+  renderAll();
 };
 $('#cList').addEventListener('click', async e => {
   const ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]'), br = e.target.closest('[data-brief]');
