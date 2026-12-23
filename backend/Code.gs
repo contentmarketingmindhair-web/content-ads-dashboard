@@ -910,8 +910,16 @@ function graph_(path, params, token) {
   let url = 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + path + (q ? '?' + q : '');
   const out = [];
   for (let guard = 0; url && guard < 300; guard++) {
-    const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
-    const body = JSON.parse(res.getContentText() || '{}');
+    // Meta ตอบเป็นหน้า HTML (ล่มชั่วคราว) ได้บางครั้ง ลองใหม่สูงสุด 4 รอบ ห่างขึ้นเรื่อยๆ
+    let body = null, code = 0;
+    for (let t = 0; t < 4; t++) {
+      if (t) Utilities.sleep(2000 * t);
+      const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+      code = res.getResponseCode();
+      try { body = JSON.parse(res.getContentText() || '{}'); } catch (e) { body = null; }
+      if (body && !(body.error && (body.error.is_transient || code >= 500))) break;
+    }
+    if (!body) throw new Error('Meta ไม่ตอบกลับ (HTTP ' + code + ') ลองดึงใหม่อีกครั้ง');
     if (body.error) throw new Error('Meta: ' + body.error.message);
     if (!body.data) return body;
     Array.prototype.push.apply(out, body.data);
