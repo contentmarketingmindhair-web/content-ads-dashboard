@@ -409,5 +409,9 @@ select.oown{font-size:12px;padding:2px 6px;min-height:28px;margin-top:4px;max-wi
 .cbulk.danger{border-color:light-dark(#dc2626,#f87171);background:light-dark(#fef2f2,#2a1414)}
 .cbulk.danger small{color:light-dark(#b91c1c,#fca5a5)}
 .mrange{display:contents}.mrange[hidden]{display:none}.mrange label{flex:1 1 140px}
-.claimnote{margin:12px auto;max-width:1200px;padding:12px 16px;border-radius:12px;background:#eefbf1;border:1px solid #9bd8aa;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
-.claimnote p{margin:0;flex:1 1 100%}
+.claimnote{background:var(--card);color:var(--ink);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:12px;padding:12px 16px;margin:18px 0}
+.claimnote h4{margin:0 0 4px;font-size:15px}
+.claimnote h4.ok{color:var(--ok)}.claimnote h4.no{color:light-dark(#c0392b,#ff7a6b);margin-top:10px}
+.claimnote ul{margin:0 0 4px;padding-left:20px}
+.claimnote li{font-weight:600}
+.claimnote small{color:var(--mute);display:block;margin-bottom:8px}

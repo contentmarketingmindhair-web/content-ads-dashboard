@@ -1299,7 +1299,9 @@ function notifyClaims(r) {
   if (!fresh.length) return;
   const ok = fresh.filter(c => c.status === 'approved').map(c => c.name || '#' + c.order_id), no = fresh.filter(c => c.status === 'rejected').map(c => c.name || '#' + c.order_id);
   const box = $('#claimNote') || Object.assign(document.createElement('div'), {id: 'claimNote', className: 'claimnote'});
-  box.innerHTML = (ok.length ? `<p>✅ หลักฐานอนุมัติแล้ว นับเป็นยอดของคุณ: <b>${ok.map(esc).join(', ')}</b></p>` : '') + (no.length ? `<p>❌ หลักฐานไม่อนุมัติ ส่งใหม่ได้ในเมนู "ต้องแก้ไข": <b>${no.map(esc).join(', ')}</b></p>` : '') + '<button class="sm">รับทราบ</button>';
+  const li = xs => '<ul>' + xs.map(n => `<li>${esc(n)}</li>`).join('') + '</ul>';
+  box.innerHTML = (ok.length ? `<h4 class="ok">✅ หลักฐานอนุมัติแล้ว ${fmt(ok.length)} รายการ</h4><small>นับเป็นยอดจองของคุณแล้ว</small>${li(ok)}` : '')
+    + (no.length ? `<h4 class="no">❌ หลักฐานไม่อนุมัติ ${fmt(no.length)} รายการ</h4><small>ส่งหลักฐานใหม่ได้ในเมนู "ต้องแก้ไข"</small>${li(no)}` : '') + '<button class="sm">รับทราบ</button>';
   box.querySelector('button').onclick = () => { fresh.forEach(c => seen.add(c.claim_id + '|' + c.decided_at)); localStorage.setItem('cad_claim_seen', JSON.stringify([...seen].slice(-300))); box.remove(); };
   if (!box.isConnected) document.querySelector('main').prepend(box);
 }
