@@ -644,6 +644,8 @@ function claimsSheet_() {
     s.getRange('A:M').setNumberFormat('@');
     s.getRange(1, 1, 1, SH.Claims.length).setValues([SH.Claims]).setFontWeight('bold'); s.setFrozenRows(1);
   } else ensureHeaders_('Claims');
+  // เก็บทุกช่องเป็นข้อความ ไม่ให้ชีตแปลง "2026-12" เป็นวันที่ หรือเลขคำสั่งซื้อยาวๆ เป็นตัวเลขปัดเศษ
+  s.getRange(1, 1, s.getMaxRows(), SH.Claims.length).setNumberFormat('@');
   return s;
 }
 function evidenceFolder_() {
@@ -654,7 +656,7 @@ function evidenceFolder_() {
   return f;
 }
 function claimOut_(c) {
-  return { claim_id: str_(c.claim_id), order_id: str_(c.order_id), page_id: str_(c.page_id), month: str_(c.month), owner: str_(c.owner), by: str_(c.by),
+  return { claim_id: str_(c.claim_id), order_id: str_(c.order_id), page_id: str_(c.page_id), month: str_(c.month).slice(0, 7), owner: str_(c.owner), by: str_(c.by),
     src: str_(c.src), note: str_(c.note, 500), files: (function () { try { return JSON.parse(str_(c.files, 2000) || '[]').length; } catch (e) { return 0; } })(),
     status: str_(c.status), created_at: str_(c.created_at), decided_by: str_(c.decided_by), decided_at: str_(c.decided_at),
     kind: str_(c.kind) || 'order', name: str_(c.name), amount: num_(c.amount) || '' };
@@ -663,7 +665,7 @@ function claimOut_(c) {
 function claimsOfMonth_(m, pg) {
   if (!ss_().getSheetByName('Claims')) return [];
   const last = {};
-  rows_('Claims').forEach(function (c) { if (str_(c.month) === m && (!pg || str_(c.page_id) === pg)) last[str_(c.order_id)] = c; });
+  rows_('Claims').forEach(function (c) { if (str_(c.month).slice(0, 7) === m && (!pg || str_(c.page_id) === pg)) last[str_(c.order_id)] = c; });
   return Object.keys(last).map(function (k) { return claimOut_(last[k]); });
 }
 /** แอดมินรับจองส่งหลักฐานว่าคำสั่งซื้อที่หาแชตไม่เจอเป็นลูกค้าของตัวเอง: o = { order_id, src: 'ads'|'organic'|'', note, images: [base64 JPEG] } */
