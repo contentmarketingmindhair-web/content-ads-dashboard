@@ -1038,7 +1038,10 @@ function renderReport() {
   const ms = rMonths(), f = $('#rFrom').value, t = $('#rTo').value;
   const cur = ms.find(m => f === m + '-01' && t === lastDay(m)) || '';
   fillSelect($('#rMonth'), ms.map(m => [m, mLong(m)]), cur);
-  const brs = [...new Set(R.rows.map(r => r.branch))].sort((a, b) => a.localeCompare(b, 'th'));
+  // คอนเทนต์ใหม่: ไม่นับโพสต์ที่ไม่มีในบันทึกคอนเทนต์ (เช่น ภาพสไลด์ที่สร้างจากตัวจัดการโฆษณา)
+  const notOurs = r => rFresh && /^(POST|AD):/.test(r.cid);
+  const xr = R.rows.filter(notOurs), xn = new Set(xr.map(r => r.cid)).size, xs = xr.reduce((s, r) => s + r.spend, 0);
+  const brs = [...new Set(R.rows.filter(r => !notOurs(r)).map(r => r.branch))].sort((a, b) => a.localeCompare(b, 'th'));
   fillSelect($('#rBranch'), brs.map(b => [b, b]));
   const br = $('#rBranch').value;
   // รวมต่อคอนเทนต์ (ทุกสาขา: คอนเทนต์เดียวกันที่ยิงหลายสาขารวมเป็นแถวเดียว)
@@ -1048,13 +1051,13 @@ function renderReport() {
   let grp = {};
   if (same) {
     seedHashes(Object.entries(R.hashes || {}).map(([cid, h]) => [rPostId(cid), h]));
-    const cids = [...new Set(R.rows.map(r => r.cid))];
+    const cids = [...new Set(R.rows.filter(r => !notOurs(r)).map(r => r.cid))];
     ensureHashes(cids.map(cid => ({id: rPostId(cid), url: R.imgs[cid]})), renderReport);
     grp = simGroups(cids.map(cid => ({k: cid, h: IH[rPostId(cid)]})));
   }
   const per = {};
   for (const r of R.rows) {
-    if (br && r.branch !== br) continue;
+    if ((br && r.branch !== br) || notOurs(r)) continue;
     const k = (same && grp[r.cid]) || r.cid;
     const a = per[k] || (per[k] = {cid: r.cid, cids: new Set(), br: new Set(), spend: 0, msgs: 0, buys: 0, ads: 0, first: r.first, last: r.last, posted: r.posted || ''});
     a.cids.add(r.cid); a.br.add(r.branch); a.spend += r.spend; a.msgs += r.msgs; a.buys += r.buys; a.ads += r.ads;
@@ -1089,7 +1092,7 @@ function renderReport() {
   }</tbody><tfoot><tr><td>รวม</td>${br ? '' : '<td></td>'}<td class="n">${fmt(tot.msgs)}</td><td class="n">${baht(tot.msgs ? tot.spend / tot.msgs : null)}</td><td class="n">${fmt(tot.buys)}</td><td class="n">${baht(tot.buys ? tot.spend / tot.buys : null)}</td><td></td><td class="n">${baht(tot.spend)}</td><td></td></tr></tfoot>`
     : '<tbody><tr><td class="empty" style="border:0">ไม่มีคอนเทนต์ที่ยิงแอดในช่วงนี้</td></tr></tbody>';
   const U = R.unknown;
-  $('#rNote').textContent = (rFresh ? `แสดงเฉพาะคอนเทนต์ที่โพสต์ในช่วงที่เลือก และนับผลแอดตั้งแต่วันโพสต์จนถึงล่าสุด${U && U.newPosts ? ` · เดือนนี้ลงโพสต์บนเพจ ${fmt(U.newPosts)} โพสต์` : ''}${U && U.rows ? ` · มีแอดอีก ${fmt(U.rows)} รายการ (${baht(U.spend)}) ที่ไม่รู้วันโพสต์ (เช่น โพสต์ถูกลบ หรือระบบยังไม่ได้ดึงข้อมูลโพสต์) จึงไม่ได้นับรวม` : ''} · ` : '')
+  $('#rNote').textContent = (rFresh ? `แสดงเฉพาะคอนเทนต์ที่โพสต์ในช่วงที่เลือก และนับผลแอดตั้งแต่วันโพสต์จนถึงล่าสุด${xn ? ` · ไม่นับโพสต์ที่สร้างจากตัวจัดการโฆษณา (ไม่มีในบันทึกคอนเทนต์) ${fmt(xn)} โพสต์ ${baht(xs)}` : ''}${U && U.newPosts ? ` · เดือนนี้ลงโพสต์บนเพจ ${fmt(U.newPosts)} โพสต์` : ''}${U && U.rows ? ` · มีแอดอีก ${fmt(U.rows)} รายการ (${baht(U.spend)}) ที่ไม่รู้วันโพสต์ (เช่น โพสต์ถูกลบ หรือระบบยังไม่ได้ดึงข้อมูลโพสต์) จึงไม่ได้นับรวม` : ''} · ` : '')
     + `ข้อมูลจากผลแอดที่ระบบดึงจาก Meta มีตั้งแต่ ${dYear(R.min)} ถึง ${dYear(R.max)}${R.updated ? ' · ดึงล่าสุด ' + R.updated.replace('T', ' ').slice(0, 16) : ''} · จำนวนจองนับจากมูลค่าการซื้อ 1 บาท = 1 จอง · กดหัวคอลัมน์ตัวเลขเพื่อเรียงมากไปน้อย กดอีกครั้งเพื่อเรียงน้อยไปมาก`;
 }
 $('#rMonth').onchange = () => { const m = $('#rMonth').value; if (!m) return; $('#rFrom').value = m + '-01'; $('#rTo').value = lastDay(m); loadReport(); };
