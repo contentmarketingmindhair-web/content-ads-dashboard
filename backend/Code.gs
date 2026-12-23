@@ -351,6 +351,20 @@ function deleteContent(code) {
   } finally { lock.releaseLock(); }
 }
 
+/** ลบคอนเทนต์หลายรายการพร้อมกัน (ลบเฉพาะแถวในชีต ไม่ลบโพสต์บนเพจ) */
+function deleteContents(codes) {
+  const want = {}; (codes || []).forEach(function (c) { if (str_(c)) want[str_(c)] = 1; });
+  if (!Object.keys(want).length) return { deleted: 0 };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const rows = rows_('Contents').filter(function (x) { return want[str_(x.code)]; }).sort(function (a, b) { return b._row - a._row; });
+    const sh = sheet_('Contents');
+    rows.forEach(function (r) { sh.deleteRow(r._row); });
+    if (rows.length) log_(CURRENT_ ? CURRENT_.name : 'AI', 'ลบคอนเทนต์ ' + rows.length + ' รายการ', rows.map(function (r) { return r.code; }).join(', ').slice(0, 2000));
+    return { deleted: rows.length };
+  } finally { lock.releaseLock(); }
+}
+
 // แก้ส่วนของทีมแอด: ad_ids, status, pick, brief
 function updateAd(code, patch) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -1792,6 +1806,7 @@ const API_ = {
   bootstrap:      { teams: null, fn: bootstrap },
   saveContent:    { teams: ['content'], fn: function (o) { return saveContent(o, 'manual'); } },
   deleteContent:  { teams: ['content'], fn: deleteContent },
+  deleteContents: { teams: ['content'], fn: deleteContents },
   startUpload:    { teams: ['content'], fn: startUpload },
   finishUpload:   { teams: ['content'], fn: finishUpload },
   publishContent: { teams: ['content'], fn: publishContent },

@@ -20,7 +20,8 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
 // มือถือ: ใส่ชื่อคอลัมน์ให้แต่ละช่องของตาราง .stack
 new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document.body, {childList: true, subtree: true});
 
-let D = null;               // ข้อมูลทั้งหมดจากหลังบ้าน
+let D = null;
+const SEL = new Set();   // คอนเทนต์ที่ติ๊กเลือกไว้ (ลบพร้อมกัน)               // ข้อมูลทั้งหมดจากหลังบ้าน
 let editCode = null, dlgCode = null, csv = null, plan = [];
 
 /* ---------------- API ---------------- */
@@ -744,25 +745,52 @@ function renderContent() {
   }
   $('#cListTitle').textContent = calNoDay ? 'คอนเทนต์รายวัน' : (day ? `คอนเทนต์วันที่ ${dLabel(day)}` : 'รายการคอนเทนต์') + ` (${fmt(groups.length)}${groups.length !== list.length ? ` คอนเทนต์ จาก ${fmt(list.length)} โพสต์` : ''})`;
   const acts = c => `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
+  const box = c => `<input type="checkbox" class="csel" data-sel="${esc(c.code)}" aria-label="เลือก ${esc(c.code)}"${SEL.has(c.code) ? ' checked' : ''}>`;
   const one = c => `<article class="citem">${thumb(c)}
-      <div class="cmeta"><span class="code">${esc(c.code)}</span><span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
+      <div class="cmeta">${box(c)}<span class="code">${esc(c.code)}</span><span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
       <div class="ctitle">${rowLink(c)}</div>
       <div class="cfoot"><span class="cact">${acts(c)}</span></div>
     </article>`;
   const many = g => {
     const c = g.find(x => x.thumb) || g[0], days = [...new Set(g.map(x => x.date))].sort();
     return `<article class="citem">${thumb(c)}
-      <div class="cmeta"><span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
+      <div class="cmeta"><input type="checkbox" class="csel" data-selg="${esc(g.map(x => x.code).join(','))}" aria-label="เลือกทั้งกลุ่ม"><span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
       <div class="ctitle">${rowLink(c)}</div>
       <details class="cmore"><summary>${esc([...new Set(g.map(x => pname(x.page_id)))].join(', '))}</summary>
-        ${g.map(x => `<div class="crow"><span class="code">${esc(x.code)}</span><span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${stTag(x.status)}${x.post_id ? (notYetLive(x) ? '<span class="tag wait">ยังไม่ถึงเวลาโพสต์</span>' : fbUrl(x.url) ? `<a href="${esc(fbUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
+        ${g.map(x => `<div class="crow">${box(x)}<span class="code">${esc(x.code)}</span><span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${stTag(x.status)}${x.post_id ? (notYetLive(x) ? '<span class="tag wait">ยังไม่ถึงเวลาโพสต์</span>' : fbUrl(x.url) ? `<a href="${esc(fbUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
       </details>
     </article>`;
   };
+  for (const k of [...SEL]) if (!D.contents.some(c => c.code === k)) SEL.delete(k);
   $('#cList').innerHTML = list.length ? `<div class="clist">${groups.map(g => g.length > 1 ? many(g) : one(g[0])).join('')}</div>`
     : `<div class="empty">${calNoDay ? 'กดวันที่ในปฏิทินเพื่อดูคอนเทนต์ที่โพสต์ในวันนั้น (ดูทั้งเดือนได้ที่มุมมอง "รายการ")' : day ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
+  syncSel();
 }
 $('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = cView === 'cal' && $('#cMonth').value === thisMonth() ? today() : ''; renderContent(); }; $('#cPage').onchange = $('#cSame').onchange = renderContent;
+/* เลือกหลายรายการแล้วลบพร้อมกัน */
+function syncSel() {
+  document.querySelectorAll('#cList [data-sel]').forEach(b => b.checked = SEL.has(b.dataset.sel));
+  document.querySelectorAll('#cList [data-selg]').forEach(b => { const ks = b.dataset.selg.split(','), n = ks.filter(k => SEL.has(k)).length;
+    b.checked = n === ks.length; b.indeterminate = n > 0 && n < ks.length; });
+  $('#cBulk').hidden = !SEL.size; $('#cBulkN').textContent = fmt(SEL.size);
+  const d = $('#cBulkDel'); d.dataset.sure = ''; d.disabled = false; d.textContent = 'ลบที่เลือก';
+}
+$('#cList').addEventListener('change', e => {
+  const b = e.target.closest('.csel'); if (!b) return;
+  (b.dataset.selg ? b.dataset.selg.split(',') : [b.dataset.sel]).forEach(k => b.checked ? SEL.add(k) : SEL.delete(k));
+  syncSel();
+});
+$('#cBulkClr').onclick = () => { SEL.clear(); syncSel(); };
+$('#cBulkDel').onclick = async () => {
+  const d = $('#cBulkDel'); if (!SEL.size) return;
+  if (d.dataset.sure !== '1') { d.dataset.sure = '1'; d.textContent = `กดอีกครั้งเพื่อลบ ${fmt(SEL.size)} รายการ`; setTimeout(() => { if (d.dataset.sure === '1') { d.dataset.sure = ''; d.textContent = 'ลบที่เลือก'; } }, 4000); return; }
+  const codes = [...SEL]; d.disabled = true; d.textContent = 'กำลังลบ…';
+  let r;
+  try { r = await api('deleteContents', codes); }
+  catch (err) { d.disabled = false; d.dataset.sure = ''; d.textContent = 'ลบไม่สำเร็จ ลองใหม่'; toast('ลบไม่สำเร็จ: ' + err.message); return; }
+  const set = new Set(codes); D.contents = D.contents.filter(c => !set.has(c.code)); SEL.clear();
+  toast(`ลบแล้ว ${fmt(r.deleted)} รายการ`); renderAll();
+};
 $('#cList').addEventListener('click', async e => {
   const ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]'), br = e.target.closest('[data-brief]');
   if (br) openBrief(br.dataset.brief);
