@@ -63,6 +63,7 @@ async function load() {
   renderAll(); route();
   // โหลดล่วงหน้าเมนูที่ยังไม่ได้เปิด จะได้สลับเมนูแล้วเห็นข้อมูลทันที
   if (can('report') && !R) setTimeout(() => loadReport(), 0);
+  if (can('content')) setTimeout(prefetchSched, 0);
 }
 function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
 
@@ -306,17 +307,27 @@ const AT_DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 const atKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const atMin = () => Date.now() + 15 * 60e3, atMax = () => Date.now() + 29 * 86400e3;
 /* จำนวนคอนเทนต์ที่ตั้งเวลารอโพสต์ต่อวัน แยกประเภท (โพสต์เดียวกันหลายเพจนับเป็น 1) */
-let atQ = null, atQAt = 0;
-async function loadAtQ(force) {
-  if (!force && atQ && Date.now() - atQAt < 120e3) return;
-  try {
-    const r = await api('scheduledPosts'), bc = D ? byCode() : {}, g = new Map();
-    r.items.forEach(x => { const k = x.at + '|' + x.message, t = (bc[x.code] || {}).type;
-      if (!g.has(k)) g.set(k, {day: atKey(new Date(x.at * 1000)), type: t || ''}); else if (t && !g.get(k).type) g.get(k).type = t; });
-    atQ = {}; g.forEach(v => { const d = atQ[v.day] ??= {}, t = v.type || 'ไม่ระบุประเภท'; d[t] = (d[t] || 0) + 1; });
-    atQAt = Date.now();
-  } catch (e) { atQ = atQ || {}; }
+/* คิวตั้งเวลาใช้ชุดเดียวกันทั้งปฏิทินและการ์ดทางขวา: แสดงชุดล่าสุดที่หลังบ้านเก็บไว้ทันที แล้วเช็กสดกับ Facebook ตามมา */
+let atQ = null, SQ = null, sqLive = 0, sqBusy = null;
+function useSched(r, live) {
+  if (!r || !r.items) return;
+  SQ = r; if (live) sqLive = Date.now();
+  const bc = D ? byCode() : {}, g = new Map();
+  r.items.forEach(x => { const k = x.at + '|' + x.message, t = (bc[x.code] || {}).type;
+    if (!g.has(k)) g.set(k, {day: atKey(new Date(x.at * 1000)), type: t || ''}); else if (t && !g.get(k).type) g.get(k).type = t; });
+  atQ = {}; g.forEach(v => { const d = atQ[v.day] ??= {}, t = v.type || 'ไม่ระบุประเภท'; d[t] = (d[t] || 0) + 1; });
   if (!$('#fAtPick').hidden) renderAtPick();
+  if ($('#cDlg').open) renderQueue(r, !live);
+}
+async function prefetchSched() { if (SQ) return; try { const r = await api('scheduledPostsLast'); if (!SQ) useSched(r, false); } catch (e) {} }
+function refreshSched(force) {
+  if (sqBusy) return sqBusy;
+  if (!force && sqLive && Date.now() - sqLive < 120e3) return Promise.resolve(SQ);
+  return sqBusy = api('scheduledPosts').then(r => { useSched(r, true); return r; }).finally(() => { sqBusy = null; });
+}
+async function loadAtQ(force) {
+  if (SQ) useSched(SQ, false); else prefetchSched();
+  try { await refreshSched(force); } catch (e) { atQ = atQ || {}; if (!$('#fAtPick').hidden) renderAtPick(); }
 }
 const atQSum = day => Object.values((atQ || {})[day] || {}).reduce((a, b) => a + b, 0);
 const atQText = day => Object.entries((atQ || {})[day] || {}).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`).join(' · ');
@@ -539,13 +550,14 @@ $('#cHist').addEventListener('click', async e => {
 /* คิวโพสต์ตั้งเวลา: ดึงสดจาก Facebook ทุกเพจ รวมโพสต์ข้อความเดียวกันเวลาเดียวกันเป็นการ์ดเดียว */
 let qSeq = 0;
 const unixLabel = s => new Date(s * 1000).toLocaleString('th-TH', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok'}) + ' น.';
-async function loadQueue() {
+async function loadQueue(force) {
   const my = ++qSeq, box = $('#cQueue');
-  box.innerHTML = '<p class="mute">กำลังเช็กกับ Facebook…</p>';
-  try { const r = await api('scheduledPosts'); if (my === qSeq) renderQueue(r); }
-  catch (e) { if (my === qSeq) box.innerHTML = `<p class="err">โหลดคิวไม่ได้: ${esc(e.message)}</p>`; }
+  if (SQ) renderQueue(SQ, !sqLive || Date.now() - sqLive >= 120e3);
+  else { box.innerHTML = '<p class="mute">กำลังเช็กกับ Facebook…</p>'; prefetchSched(); }
+  try { await refreshSched(force); }
+  catch (e) { if (my === qSeq) { if (SQ) $('#cQueue').insertAdjacentHTML('beforeend', `<p class="err">เช็กสดไม่ได้: ${esc(e.message)}</p>`); else box.innerHTML = `<p class="err">โหลดคิวไม่ได้: ${esc(e.message)}</p>`; } }
 }
-function renderQueue(r) {
+function renderQueue(r, stale) {
   const g = new Map();
   r.items.forEach(x => { const k = x.at + '|' + x.message; if (!g.has(k)) g.set(k, {at: x.at, message: x.message, by: x.by, list: []}); g.get(k).list.push(x); });
   let h = '';
@@ -556,10 +568,10 @@ function renderQueue(r) {
     <div class="hchips">${q.list.map(x => `<span class="ok${x.ig ? ' ig' : ''}">${x.ig ? '📷 ' : ''}${esc(pname(x.page_id))}${x.code ? ` <code>${esc(x.code)}</code>` : ''}</span>`).join('')}</div>
   </article>`).join('');
   if (r.errors.length) h += `<p class="hwhy">เช็กไม่ได้ ${r.errors.length} เพจ: ${r.errors.map(e => esc(pname(e.page_id))).join(', ')}</p>`;
-  h += `<p class="mute qnote">เช็กแล้ว ${r.checked} เพจ · ${esc(dtLabel(r.at))}</p>`;
+  h += `<p class="mute qnote">เช็กแล้ว ${r.checked} เพจ · ${esc(dtLabel(r.at))}${stale ? ' · กำลังอัปเดต…' : ''}</p>`;
   $('#cQueue').innerHTML = h;
 }
-$('#cQRe').onclick = loadQueue;
+$('#cQRe').onclick = () => loadQueue(true);
 let busy = false;
 async function publishNew() {
   const files = [...fList], split = isSplit();
@@ -612,13 +624,13 @@ async function publishNew() {
   if (!bad.length) clearPublishForm();
   else if (split) { const ids = new Set(bad.map(r => r.page_id)); setFiles(fList.filter(f => ids.has(pidOf(f)))); }
   else { const ids = new Set(bad.map(r => r.page_id)); $('#fPages').querySelectorAll('input').forEach(i => { i.checked = ids.has(i.value); }); syncAll(); }
-  loadHist(); if (at) loadQueue();
+  loadHist(); if (at) loadQueue(true);
 }
 $('#cForm').addEventListener('submit', async e => {
   e.preventDefault(); if (busy) return;
   busy = true; $('#cSave').disabled = true; $('#cRes').hidden = true;
   try {
-    if (fMode === 'new' && !editCode) { await publishNew(); atQ = null; }
+    if (fMode === 'new' && !editCode) { await publishNew(); sqLive = 0; }
     else {
       const o = {date: $('#fDate').value, type: $('#fType').value, page_id: $('#fPage').value, title: $('#fTitle').value.trim(), product: $('#fProduct').value.trim(),
         url: $('#fUrl').value.trim(), post_id: $('#fPostId').value.trim(), note: $('#fNote').value.trim()};

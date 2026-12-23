@@ -1239,6 +1239,7 @@ function hourlyPosts() {
     if (r && (r.added || r.thumbs || r.linked)) bumpVer_();
     try { if (fillPendingThumbs_().some(function (x) { return x.ok; })) bumpVer_(); } catch (e) {}
     try { if (cacheThumbs_(60000).saved) bumpVer_(); } catch (e) { Logger.log('cacheThumbs: ' + e); }
+    try { scheduledPosts(); } catch (e) { Logger.log('scheduledPosts: ' + e); }
   }
   warmCache();
 }
@@ -1586,7 +1587,9 @@ function scheduledPosts() {
     });
   } catch (e) {}
   out.sort(function (a, b) { return a.at - b.at; });
-  return { items: out, errors: errors, checked: list.length, at: now_() };
+  const res = { items: out, errors: errors, checked: list.length, at: now_() };
+  cachePut_('sched_last', res);  // ชุดล่าสุดไว้ให้หน้าเว็บแสดงทันทีตอนเปิดฟอร์มโพสต์
+  return res;
 }
 /** ประวัติการโพสต์จากเว็บ (แท็บ PubLog) */
 function pubLogSheet_() {
@@ -1837,6 +1840,7 @@ const API_ = {
   publishLog:     { teams: null, fn: publishLog },
   addType:        { teams: ['content'], fn: addType },
   scheduledPosts: { teams: null, fn: scheduledPosts },
+  scheduledPostsLast: { teams: null, fn: function () { return cacheGet_('sched_last'); } },
   retryIg:        { teams: ['content'], fn: retryIg },
   updateAd:       { teams: ['content', 'ads'], fn: function (code, patch) {
                       // ทีมคอนเทนต์ติ๊กเลือก/ใส่บรีฟได้ แต่แก้ Ad ID/สถานะไม่ได้
@@ -1901,7 +1905,7 @@ function doPost(e) {
 // คำสั่งอ่านอย่างเดียวที่ช้า (อ่านชีตทั้งแผ่น) เก็บผลไว้ในแคช 6 ชม. ใช้ซ้ำจนกว่าข้อมูลจะเปลี่ยน
 // ทุกคำสั่งที่เขียนข้อมูล, รอบดึงข้อมูลอัตโนมัติ และการแก้ชีตเอง (onEdit) จะเปลี่ยนเลขเวอร์ชัน แคชเก่าจึงไม่ถูกใช้อีก
 const CACHED_API_ = ['bootstrap', 'leadCases', 'adReport'];
-const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'claimImage'];
+const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'scheduledPostsLast', 'claimImage'];
 function dataVer_() { return PropertiesService.getScriptProperties().getProperty('DATA_VER') || '0'; }
 function bumpVer_() { try { PropertiesService.getScriptProperties().setProperty('DATA_VER', String(Date.now())); } catch (e) {} }
 function onEdit() { bumpVer_(); }
