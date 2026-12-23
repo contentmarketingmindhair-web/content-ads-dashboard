@@ -351,17 +351,41 @@ function deleteContent(code) {
   } finally { lock.releaseLock(); }
 }
 
-/** ลบคอนเทนต์หลายรายการพร้อมกัน (ลบเฉพาะแถวในชีต ไม่ลบโพสต์บนเพจ) */
-function deleteContents(codes) {
+/** ลบคอนเทนต์หลายรายการพร้อมกัน opt.fb = ลบโพสต์บนเพจ Facebook ด้วย (ลบบนเพจไม่สำเร็จ = เก็บแถวไว้) */
+function deleteContents(codes, opt) {
+  opt = opt || {};
   const want = {}; (codes || []).forEach(function (c) { if (str_(c)) want[str_(c)] = 1; });
-  if (!Object.keys(want).length) return { deleted: 0 };
+  if (!Object.keys(want).length) return { deleted: 0, codes: [], fb_deleted: 0, fb_failed: [] };
+  const found = rows_('Contents').filter(function (x) { return want[str_(x.code)]; });
+  const ok = {}, failed = []; let fbDel = 0;
+  found.forEach(function (r) { ok[str_(r.code)] = 1; });
+  if (opt.fb) {
+    const toks = {};
+    found.forEach(function (r) {
+      const pid = str_(r.post_id); if (!pid) return;
+      const page = str_(r.page_id) || pid.split('_')[0];
+      try {
+        if (!toks[page]) toks[page] = pageToken_(page);
+        const res = UrlFetchApp.fetch('https://graph.facebook.com/' + GRAPH_VERSION + '/' + pid, { method: 'delete', headers: { Authorization: 'Bearer ' + toks[page] }, muteHttpExceptions: true });
+        const body = JSON.parse(res.getContentText() || '{}');
+        if (body.error && !/does not exist|cannot be loaded|Unsupported delete/i.test(body.error.message || '')) throw new Error(body.error.error_user_msg || body.error.message);
+        fbDel++;
+      } catch (e) { delete ok[str_(r.code)]; failed.push({ code: str_(r.code), error: str_(e.message, 200) }); }
+    });
+  }
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
-    const rows = rows_('Contents').filter(function (x) { return want[str_(x.code)]; }).sort(function (a, b) { return b._row - a._row; });
+    const rows = rows_('Contents').filter(function (x) { return ok[str_(x.code)]; }).sort(function (a, b) { return b._row - a._row; });
     const sh = sheet_('Contents');
     rows.forEach(function (r) { sh.deleteRow(r._row); });
-    if (rows.length) log_(CURRENT_ ? CURRENT_.name : 'AI', 'ลบคอนเทนต์ ' + rows.length + ' รายการ', rows.map(function (r) { return r.code; }).join(', ').slice(0, 2000));
-    return { deleted: rows.length };
+    if (opt.fb) {
+      try {
+        const q = sheet_('IGQueue'), st = SH.IGQueue.indexOf('status') + 1;
+        rows_('IGQueue').forEach(function (j) { if (ok[str_(j.code)] && str_(j.status) === 'รอโพสต์') q.getRange(j._row, st).setValue('ยกเลิก'); });
+      } catch (e) {}
+    }
+    if (rows.length) log_(CURRENT_ ? CURRENT_.name : 'AI', 'ลบคอนเทนต์ ' + rows.length + ' รายการ' + (opt.fb ? ' (ลบบนเพจ ' + fbDel + ')' : ''), rows.map(function (r) { return r.code; }).join(', ').slice(0, 2000));
+    return { deleted: rows.length, codes: rows.map(function (r) { return str_(r.code); }), fb_deleted: fbDel, fb_failed: failed };
   } finally { lock.releaseLock(); }
 }
 
