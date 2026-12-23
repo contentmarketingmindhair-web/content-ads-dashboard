@@ -699,9 +699,11 @@ function claimOrder(o) {
       if (bytes.length > 3 * 1024 * 1024) throw new Error('รูปใหญ่เกินไป');
       return folder.createFile(Utilities.newBlob(bytes, 'image/jpeg', cid + '_' + (i + 1) + '.jpg')).getId();
     });
-    claimsSheet_().appendRow(toRow_('Claims', { claim_id: cid, order_id: id, page_id: str_(r.page_id), month: str_(r.month), owner: CURRENT_.owner || CURRENT_.name,
+    const cs = claimsSheet_(), nr = cs.getLastRow() + 1;
+    if (nr > cs.getMaxRows()) cs.insertRowsAfter(cs.getMaxRows(), 50);  // เขียนเป็นข้อความทั้งแถว (appendRow ทำให้เลขคำสั่งซื้อยาวกลายเป็น 1.845E+15)
+    cs.getRange(nr, 1, 1, SH.Claims.length).setNumberFormat('@').setValues([toRow_('Claims', { claim_id: cid, order_id: id, page_id: str_(r.page_id), month: str_(r.month), owner: CURRENT_.owner || CURRENT_.name,
       by: CURRENT_.name, src: src, note: str_(o.note, 500), files: JSON.stringify(files), status: 'pending', created_at: now_(),
-      kind: leadKey ? 'lead' : 'order', name: str_(r.name), amount: leadKey ? amount : '' }));
+      kind: leadKey ? 'lead' : 'order', name: str_(r.name), amount: leadKey ? String(amount) : '' })]);
     log_(CURRENT_.name, 'ส่งหลักฐานการจอง', { claim_id: cid, order_id: id });
     return { claim_id: cid };
   } finally { lk.releaseLock(); }
