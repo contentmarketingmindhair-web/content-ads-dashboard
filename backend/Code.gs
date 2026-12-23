@@ -863,8 +863,9 @@ function bookingCases_(f) {
       const k = o.page_id + '|' + o.src; others[k] = (others[k] || 0) + o.amount;
     });
     // คำสั่งซื้อที่หาแชตไม่เจอ: แอดมินทุกคนเห็นรายชื่อ (ดูอย่างเดียว) เพื่อส่งหลักฐานว่าเป็นลูกค้าของตัวเอง
-    const lostList = f.orders.filter(function (o) { return !o.owner && PAID_RE_.test(o.status); })
-      .map(function (o) { return { id: o.id, page_id: o.page_id, name: o.name, at: o.at, status: o.status, amount: o.amount, claim: o.claim || null }; });
+    // free = แชตเจอแล้วแต่ยังไม่มีแอดมินรับ (Unassigned) และยังไม่นับ: ทุกคนเห็นในแถบเหลือง เพื่อส่งหลักฐานได้
+    const lostList = f.orders.filter(function (o) { return PAID_RE_.test(o.status) && (!o.owner || (o.owner === 'Unassigned' && !o.conv)); })
+      .map(function (o) { return { id: o.id, page_id: o.page_id, name: o.name, at: o.at, status: o.status, amount: o.amount, claim: o.claim || null, free: !!o.owner }; });
     const appr = isApprover_();
     return { orders: f.orders.filter(function (o) { return isMine_(o.owner); }), noOrder: f.noOrder.filter(function (l) { return isMine_(l.owner); }),
       others: Object.keys(others).map(function (k) { const p = k.split('|'); return { page_id: p[0], src: p[1], ppl: others[k] }; }),

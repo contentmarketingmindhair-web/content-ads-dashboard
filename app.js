@@ -1300,7 +1300,8 @@ function renderFix() {
   const waitAll = paid.filter(o => o.owner && !o.conv), lost = paid.filter(o => !o.owner), noOrdAll = r.noOrder;
   fillSelect($('#fxAdmin'), [...new Set([...waitAll, ...noOrdAll].map(o => nick(o.owner) || 'ยังไม่มีคนรับ'))].sort().map(n => [n, n]), adm);
   // หาแชตไม่เจอ: แอดมินรับจองเห็นรายชื่อทุกคน (ดูอย่างเดียว) และส่งหลักฐานได้
-  const wait = waitAll.filter(o => okA(o.owner)), noOrd = noOrdAll.filter(l => okA(l.owner)), lostV = adm ? [] : bk ? (r.lostList || []) : lost;
+  const lostL = bk ? (r.lostList || []) : [], freeV = adm ? [] : lostL.filter(o => o.free).map(o => ({...o, owner: 'Unassigned'}));
+  const wait = [...waitAll.filter(o => okA(o.owner)), ...freeV], noOrd = noOrdAll.filter(l => okA(l.owner)), lostV = adm ? [] : bk ? lostL.filter(o => !o.free) : lost;
   const appr = !!(D.me && D.me.approver), claims = r.claims || [];
   $('#fxTitle').textContent = `${bk ? 'ต้องแก้ไข (ของฉัน)' : 'ต้องแก้ไข'} · ${mLong(m)}${pg ? ' · ' + pname(pg) : ''}${adm ? ' · ' + adm : ''}`;
   const dd = x => dLabel(x.slice(0, 10)), who = o => esc(nick(o) || 'ยังไม่มีคนรับ'), br = id => pg ? '' : ' · ' + esc(pname(id));
