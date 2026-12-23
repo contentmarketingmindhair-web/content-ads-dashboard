@@ -304,6 +304,21 @@ const AT_TIMES = ['08:00', '09:00', '10:00', '11:30', '12:00', '15:00', '17:00',
 const AT_DOW = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
 const atKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const atMin = () => Date.now() + 15 * 60e3, atMax = () => Date.now() + 29 * 86400e3;
+/* จำนวนคอนเทนต์ที่ตั้งเวลารอโพสต์ต่อวัน แยกประเภท (โพสต์เดียวกันหลายเพจนับเป็น 1) */
+let atQ = null, atQAt = 0;
+async function loadAtQ(force) {
+  if (!force && atQ && Date.now() - atQAt < 120e3) return;
+  try {
+    const r = await api('scheduledPosts'), bc = D ? byCode() : {}, g = new Map();
+    r.items.forEach(x => { const k = x.at + '|' + x.message, t = (bc[x.code] || {}).type;
+      if (!g.has(k)) g.set(k, {day: atKey(new Date(x.at * 1000)), type: t || ''}); else if (t && !g.get(k).type) g.get(k).type = t; });
+    atQ = {}; g.forEach(v => { const d = atQ[v.day] ??= {}, t = v.type || 'ไม่ระบุประเภท'; d[t] = (d[t] || 0) + 1; });
+    atQAt = Date.now();
+  } catch (e) { atQ = atQ || {}; }
+  if (!$('#fAtPick').hidden) renderAtPick();
+}
+const atQSum = day => Object.values((atQ || {})[day] || {}).reduce((a, b) => a + b, 0);
+const atQText = day => Object.entries((atQ || {})[day] || {}).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`).join(' · ');
 function renderAtPick() {
   const v = $('#fAt').value || '', day = v.slice(0, 10), tm = v.slice(11, 16), now = new Date();
   let h = '';
@@ -312,7 +327,8 @@ function renderAtPick() {
     const off = new Date(`${k}T23:59`).getTime() < atMin() || d.getTime() > atMax();
     const top = i === 0 ? 'วันนี้' : i === 1 ? 'พรุ่งนี้' : AT_DOW[d.getDay()];
     const mon = i === 0 || d.getDate() === 1 ? d.toLocaleDateString('th-TH', {month: 'short'}) : '';
-    h += `<button type="button" role="option" aria-selected="${k === day}" class="atday${k === day ? ' on' : ''}${d.getDay() % 6 === 0 ? ' we' : ''}" data-day="${k}"${off ? ' disabled' : ''}><small>${top}</small><b>${d.getDate()}</b><small>${mon}</small></button>`;
+    const qn = atQSum(k);
+    h += `<button type="button" role="option" aria-selected="${k === day}" class="atday${k === day ? ' on' : ''}${d.getDay() % 6 === 0 ? ' we' : ''}" data-day="${k}"${off ? ' disabled' : ''}${qn ? ` title="รอโพสต์ ${esc(atQText(k))}"` : ''}><small>${top}</small><b>${d.getDate()}</b><small>${mon}</small>${qn ? `<i class="atn">${qn}</i>` : ''}</button>`;
   }
   $('#atDays').innerHTML = h;
   const ok = t => { const x = new Date(`${day}T${t}`).getTime(); return x >= atMin() && x <= atMax(); };
@@ -327,6 +343,8 @@ function renderAtPick() {
   $('#atSum').className = 'atsum' + (bad ? ' bad' : '');
   $('#atSum').innerHTML = !v ? 'เลือกวันและเวลา' : bad ? `⚠ ${esc(at.toLocaleString('th-TH', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}))} น. · ตั้งได้ตั้งแต่ 15 นาทีข้างหน้า ถึง 29 วัน`
     : `📅 จะโพสต์ <b>${esc(at.toLocaleDateString('th-TH', {weekday: 'long', day: 'numeric', month: 'long'}))}</b> เวลา <b>${tm} น.</b> <span>(${rel})</span>`;
+  $('#atQ').innerHTML = !day ? '' : atQ === null ? '<span class="mute">กำลังเช็กคอนเทนต์ที่ตั้งเวลาไว้…</span>'
+    : (dl => atQSum(day) ? `🗂 ${dl} มีคอนเทนต์รอโพสต์ <b>${atQSum(day)}</b> ชิ้น: ${esc(atQText(day))}` : `🗂 ${dl} ยังไม่มีคอนเทนต์ตั้งเวลาไว้`)(esc(new Date(`${day}T12:00`).toLocaleDateString('th-TH', {weekday: 'short', day: 'numeric', month: 'short'})));
   const sel = $('#atDays .on'); if (sel && !renderAtPick.scrolled) { sel.scrollIntoView({block: 'nearest', inline: 'center'}); renderAtPick.scrolled = true; }
 }
 function setAt(day, tm) { $('#fAt').value = `${day}T${tm}`; renderAtPick(); }
@@ -339,7 +357,7 @@ $('#atH').onchange = $('#atM').onchange = () => setAt($('#fAt').value.slice(0, 1
 document.querySelectorAll('[name=fWhen]').forEach(r => r.onchange = () => {
   const later = $('[name=fWhen]:checked').value === 'later'; $('#fAtPick').hidden = !later;
   if (later && !$('#fAt').value) { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); $('#fAt').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; }
-  if (later) renderAtPick();
+  if (later) { renderAtPick(); loadAtQ(); }
 });
 
 /* ไฟล์ */
@@ -599,7 +617,7 @@ $('#cForm').addEventListener('submit', async e => {
   e.preventDefault(); if (busy) return;
   busy = true; $('#cSave').disabled = true; $('#cRes').hidden = true;
   try {
-    if (fMode === 'new' && !editCode) await publishNew();
+    if (fMode === 'new' && !editCode) { await publishNew(); atQ = null; }
     else {
       const o = {date: $('#fDate').value, type: $('#fType').value, page_id: $('#fPage').value, title: $('#fTitle').value.trim(), product: $('#fProduct').value.trim(),
         url: $('#fUrl').value.trim(), post_id: $('#fPostId').value.trim(), note: $('#fNote').value.trim()};
