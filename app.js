@@ -1403,6 +1403,9 @@ function orderDate(t) {
   if (m && TH_MON[m[2]]) { d = +m[1]; mo = TH_MON[m[2]]; y = +m[3]; }
   else if ((m = t.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([AP]M)?/i)) && EN_MON[m[1].toLowerCase()]) {
     mo = EN_MON[m[1].toLowerCase()]; d = +m[2]; y = +m[3]; let hh = +m[4]; if (m[6]) { hh %= 12; if (/p/i.test(m[6])) hh += 12; } m = [0, 0, 0, 0, hh, m[5]];
+  } else if ((m = t.match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*([AP]M)?/i)) && EN_MON[m[2].toLowerCase()]) {
+    // รูปแบบใหม่ของ Facebook: "24 Dec 2026 10:00"
+    d = +m[1]; mo = EN_MON[m[2].toLowerCase()]; y = +m[3]; let hh = +m[4]; if (m[6]) { hh %= 12; if (/p/i.test(m[6])) hh += 12; } m = [0, 0, 0, 0, hh, m[5]];
   } else return '';
   if (y > 2400) y -= 543;
   return `${y}-${pad(mo)}-${pad(d)} ${pad(+m[4])}:${m[5]}`;
