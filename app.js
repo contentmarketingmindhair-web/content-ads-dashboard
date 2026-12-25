@@ -951,17 +951,34 @@ function briefPatch() {
     audience_id: $('#bNewAud').checked ? '' : $('#bAud').value, audience_name: $('#bNewAud').checked || !$('#bAud').value ? '' : audSel.textContent,
     new_audience: $('#bNewAud').checked, audience_note: $('#bAudNote').value.trim(), note: $('#bNote').value.trim(), group: $('#bGroup').value.trim()}};
 }
+function fillAiBrief(r) {
+  $('#bObj').value = r.objective; $('#bBudget').value = r.budget; $('#bDays').value = r.days; $('#bPlace').value = r.placement; $('#bCta').value = r.cta;
+  $('#bNewAud').checked = false; $('#bNewAud').onchange(); $('#bAud').value = r.audience_id; $('#bPick').checked = true;
+  $('#bAiBox').innerHTML = `<b>AI เสนอ:</b> ${esc(r.objective)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · ${esc(r.audience_name)}<br>${esc(r.reason)}<br><span class="mute">${r.past_count ? `ดูจากแอดเก่า ${fmt(r.past_count)} ตัวในสาขานี้` : 'สาขานี้ยังไม่มีผลแอดเก่า AI เลยเสนองบเริ่มต้น'} · ยังไม่บันทึก ตรวจแล้วกด "บันทึก"</span>`;
+}
+let aiPoll = 0;
 $('#bAiGo').onclick = async () => {
   const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
-  const btn = $('#bAiGo'), box = $('#bAiBox');
-  btn.disabled = true; box.hidden = false; box.textContent = 'AI กำลังดูผลแอดเก่าของสาขาและคิดบรีฟ อาจใช้เวลา 10-40 วินาที…';
+  const btn = $('#bAiGo'), box = $('#bAiBox'), code = c.code, run = ++aiPoll;
+  btn.disabled = true; box.hidden = false; box.textContent = 'กำลังส่งงานให้ AI…';
   try {
-    const r = await api('aiSuggestBrief', c.code);
-    $('#bObj').value = r.objective; $('#bBudget').value = r.budget; $('#bDays').value = r.days; $('#bPlace').value = r.placement; $('#bCta').value = r.cta;
-    $('#bNewAud').checked = false; $('#bNewAud').onchange(); $('#bAud').value = r.audience_id; $('#bPick').checked = true;
-    box.innerHTML = `<b>AI เสนอ:</b> ${esc(r.objective)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · ${esc(r.audience_name)}<br>${esc(r.reason)}<br><span class="mute">${r.past_count ? `ดูจากแอดเก่า ${fmt(r.past_count)} ตัวในสาขานี้` : 'สาขานี้ยังไม่มีผลแอดเก่า AI เลยเสนองบเริ่มต้น'} · ยังไม่บันทึก ตรวจแล้วกด "บันทึก"</span>`;
+    let j = await api('aiRequestBrief', code);
+    const t0 = Date.now();
+    while (j.status === 'รอ' || j.status === 'กำลังคิด') {
+      if (run !== aiPoll || dlgCode !== code || !$('#dlg').open) return;
+      const wait = Math.round((Date.now() - t0) / 1000);
+      box.textContent = j.status === 'กำลังคิด' ? `AI (Codex บน Mac) กำลังคิดบรีฟ… ${wait} วินาที` :
+        j.worker_online ? `ส่งงานแล้ว รอ Mac รับงาน (ไม่เกิน 1 นาที)… ${wait} วินาที` :
+        `ส่งงานแล้ว แต่ Mac ที่ใช้คิดยังไม่ออนไลน์${j.worker_seen ? ' (ติดต่อล่าสุด ' + j.worker_seen + ')' : ''} เปิด Mac แล้วงานจะทำต่อเอง ปิดหน้านี้ได้ กลับมากดปุ่มอีกครั้งเพื่อดูผล`;
+      if (Date.now() - t0 > 8 * 60000) { box.textContent += ' · รอนานแล้ว กดปุ่มใหม่ภายหลังเพื่อดูผล'; return; }
+      await new Promise(r => setTimeout(r, 10000));
+      j = await api('aiBriefStatus', j.id);
+    }
+    if (run !== aiPoll || dlgCode !== code) return;
+    if (j.status === 'เสร็จ' && j.result) fillAiBrief(j.result);
+    else box.textContent = 'AI คิดไม่สำเร็จ: ' + (j.error || 'ไม่ทราบสาเหตุ') + ' กดใหม่ได้';
   } catch (err) { box.textContent = 'AI คิดไม่สำเร็จ: ' + err.message; }
-  btn.disabled = false;
+  finally { btn.disabled = false; }
 };
 $('#bLaunch').onclick = async () => {
   const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
