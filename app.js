@@ -1581,7 +1581,8 @@ const iaChg = (c, p, b) => chg(c, p, b).replace(' จากเดือนก่
 const iaPct = n => n == null ? '–' : n.toLocaleString('th-TH', {maximumFractionDigits: 1}) + '%';
 const iaWait = s => s === 'รอ' || s === 'กำลังคิด';
 /** ข้อความจาก AI: รองรับแค่ **ตัวหนา** ลิงก์ Facebook รายการขีด และขึ้นบรรทัด (escape ก่อนเสมอ) */
-const iaIn = t => esc(t).replace(/`/g, '').replace(/\[([^\[\]]+)\]\((https:\/\/(?:[a-z]+\.)?facebook\.com\/[^\s()]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+const iaCp = id => `<button type="button" class="idcp" data-id="${esc(id)}" title="กดเพื่อคัดลอก" aria-label="คัดลอก ID ชุดโฆษณา ${esc(id)}">${esc(id)}</button>`;
+const iaIn = t => esc(t).replace(/`/g, '').replace(/\[([^\[\]]+)\]\((https:\/\/(?:[a-z]+\.)?facebook\.com\/[^\s()]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/⟦(\d+)⟧/g, (_, id) => iaCp(id));
 function iaText(t) {
   let h = '', ul = false;
   for (const l of String(t || '').split('\n')) {
@@ -1642,7 +1643,7 @@ function renderDaily() {
     (st ? `<p class="mute" role="status">${esc(st)}</p>` : ai ? `<p class="mute iahint">AI เขียนเมื่อ ${esc(IA.done_at)} ตรวจกับตัวเลขก่อนปรับงบจริง</p>` : '');
   const byB = Object.fromEntries((ai ? ai.branches : []).map(x => [x.branch, x]));
   if (!iaOpen) iaOpen = new Set(m.branches.filter(x => x.signal.tag === 'ต้องแก้').slice(0, innerWidth > 600 ? 3 : 0).map(x => x.branch));
-  const cont = (h, l) => l.length ? `<div><h4>${h}</h4><ul>${l.map(c => `<li>${c.code ? `<span class="code">${esc(c.code)}</span> ` : ''}${/^https:\/\//.test(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)} <span class="mute">${c.ad && c.ad !== c.title ? `แอด "${esc(c.ad)}"${c.ads > 1 ? ` +${c.ads - 1}` : ''} · ` : ''}${c.last && c.last < m.end ? `หยุดใช้เงินตั้งแต่ ${rDay(c.last)} · ` : ''}${baht(c.spend)} · ${fmt(c.msgs)} ทัก · ${fmt(c.buys)} ซื้อ</span></li>`).join('')}</ul></div>` : '';
+  const cont = (h, l) => l.length ? `<div><h4>${h}</h4><ul>${l.map(c => `<li>${c.code ? `<span class="code">${esc(c.code)}</span> ` : ''}${/^https:\/\//.test(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)} <span class="mute">${c.sets && c.sets.length ? `ชุดโฆษณา ${c.sets.map(x => `${iaCp(x.id)} กระดาน ${esc(x.board)}`).join(', ')}${c.more_sets ? ` และอีก ${c.more_sets} ชุด` : ''} · ` : c.ad && c.ad !== c.title ? `แอด "${esc(c.ad)}" · ` : ''}${c.last && c.last < m.end ? `หยุดใช้เงินตั้งแต่ ${rDay(c.last)} · ` : ''}${baht(c.spend)} · ${fmt(c.msgs)} ทัก · ${fmt(c.buys)} ซื้อ</span></li>`).join('')}</ul></div>` : '';
   const bd = (n, x) => x.spend ? `กระดาน ${n} ${baht(x.spend)} ได้ ${fmt(x.buys)} ซื้อ${x.cpb ? ` (${baht(x.cpb)}/ซื้อ)` : ''}` : '';
   $('#iaTbl').innerHTML = `<thead><tr><th>สาขา</th><th>สัญญาณ</th><th class="n">เมื่อวาน</th><th class="n">ค่าแอด 7 วัน</th><th class="n">ซื้อ 7 วัน</th><th class="n">ต้นทุน/ซื้อ</th><th class="n">ต้นทุน/ทัก</th><th class="n">ทักแล้วซื้อ</th></tr></thead><tbody>` +
     m.branches.map((x, i) => {
@@ -1657,6 +1658,11 @@ function renderDaily() {
         <div class="iacont">${cont('ขายได้ดีใน 30 วัน', x.best)}${cont('ใช้เงินแล้วยังไม่ได้ซื้อใน 30 วัน', x.waste)}</div></div></td></tr>`;
     }).join('') + '</tbody>';
 }
+$('#v-ai').addEventListener('click', async e => {
+  const b = e.target.closest('.idcp'); if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.id); toast('คัดลอก ' + b.dataset.id + ' แล้ว'); }
+  catch { const g = getSelection(); g.selectAllChildren(b); toast('คัดลอกอัตโนมัติไม่ได้ เลือกเลขไว้ให้แล้ว กดคัดลอกเอง'); }
+});
 $('#iaTbl').onclick = e => {
   const b = e.target.closest('.iabr'); if (!b) return;
   const on = b.getAttribute('aria-expanded') !== 'true';

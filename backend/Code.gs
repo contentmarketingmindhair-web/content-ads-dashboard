@@ -2325,8 +2325,8 @@ function dailyMetrics_() {
       const sid = str_(r.story_id), code = str_(r.code) || match(str_(r.ad_id), r.ad_name, sid), k = code || sid || str_(r.ad_id);
       const c = b.cont[k] || (b.cont[k] = { code: code, sid: sid, key: k, ads: {}, last: '', spend: 0, msgs: 0, buys: 0 });
       sumAdd_(c, sp, mg, by);
-      const a = c.ads[str_(r.ad_id)] || (c.ads[str_(r.ad_id)] = { name: str_(r.ad_name, 60), board: board, spend: 0 });
-      a.spend += sp; if (sp && d > c.last) c.last = d;
+      const a = c.ads[str_(r.ad_id)] || (c.ads[str_(r.ad_id)] = { name: str_(r.ad_name, 60), board: board, acc: str_(r.ad_account_id), last: '', spend: 0 });
+      a.spend += sp; if (sp && d > a.last) a.last = d; if (sp && d > c.last) c.last = d;
     }
   });
   const avg = total.d30.buys ? Math.round(total.d30.spend / total.d30.buys) : null;
@@ -2335,7 +2335,8 @@ function dailyMetrics_() {
     const o = sumOut_(c), x = byCode[c.code] || {}, p = posts[c.sid] || {}, ids = Object.keys(c.ads).sort(function (a, b) { return c.ads[b].spend - c.ads[a].spend; }), a = c.ads[ids[0]];
     return { ref: c.code || 'P' + c.key.slice(-9), code: c.code, title: str_(x.title || p.title || a.name, 60), url: str_(x.url || p.url, 200), ad: a.name, ads: ids.length,
       board: ids.map(function (i) { return c.ads[i].board; }).filter(function (v, i, l) { return l.indexOf(v) === i; }).sort().join('+'),
-      last: c.last, spend: o.spend, msgs: o.msgs, buys: o.buys, cpb: o.cpb };
+      last: c.last, spend: o.spend, msgs: o.msgs, buys: o.buys, cpb: o.cpb,
+      _ads: ids.map(function (i) { return { id: i, acc: c.ads[i].acc, board: c.ads[i].board, last: c.ads[i].last }; }) };
   };
   const out = function (b) {
     const o = { branch: b.branch }; wk.forEach(function (k) { o[k] = sumOut_(b[k]); });
@@ -2351,6 +2352,7 @@ function dailyMetrics_() {
     o.waste = avg ? cs.filter(function (c) { return !c.buys && c.spend >= avg; }).sort(function (a, b) { return b.spend - a.spend; }).slice(0, 3).map(cOut) : [];
     return o;
   }).filter(function (b) { return b.d30.spend > 0 || b.p30.spend > 0; });
+  fillAdsets_(branches);
   const rank = ['ต้องแก้', 'เพิ่มงบได้', 'คงไว้', 'ข้อมูลน้อย', 'ยิงน้อย'];
   branches.sort(function (a, b) { return rank.indexOf(a.signal.tag) - rank.indexOf(b.signal.tag) || b.d7.spend - a.d7.spend; });
   const tot = out(total), budget = monthBudget_(month);
@@ -2362,6 +2364,39 @@ function dailyMetrics_() {
       per_day_left: left > 0 ? Math.round((budget - tot.mtd.spend) / left) : null },
     data_from: first, last_sync: sync, stale: sync.slice(0, 10) < today
   };
+}
+/** หา ID ชุดโฆษณาของคอนเทนต์ที่แสดงในรายงาน (ชื่อแอดซ้ำกันได้ ทีมจึงค้นใน Ads Manager ด้วย ID) ตัวที่ยังยิงอยู่แสดงก่อน */
+const ADSETS_SHOWN = 4;
+function fillAdsets_(branches) {
+  const items = []; branches.forEach(function (b) { items.push.apply(items, b.best.concat(b.waste)); });
+  const byAcc = {}, cache = CacheService.getScriptCache(), set = {}, pick = {};
+  items.forEach(function (c, i) {
+    // ยังยิงอยู่: เอาเฉพาะแอดที่ใช้เงินในวันล่าสุดของคอนเทนต์ เพื่อไม่ให้ปนกับชุดที่หยุดไปแล้ว
+    pick[i] = c._ads.filter(function (a) { return a.last === c.last; }).slice(0, 20);
+    pick[i].forEach(function (a) { (byAcc[a.acc] = byAcc[a.acc] || {})[a.id] = 1; });
+  });
+  Object.keys(byAcc).forEach(function (acc) {
+    const all = Object.keys(byAcc[acc]), hit = cache.getAll(all.map(function (a) { return 'as_' + a; })) || {}, put = {};
+    all.forEach(function (a) { if (hit['as_' + a]) set[a] = hit['as_' + a]; });
+    const ids = all.filter(function (a) { return !set[a]; }), toks = tokens_();
+    let ok = !ids.length;
+    for (let t = 0; t < toks.length && !ok; t++) {
+      try {
+        for (let i = 0; i < ids.length; i += 50) {
+          graph_('act_' + acc + '/ads', { fields: 'id,adset_id', limit: 50, filtering: JSON.stringify([{ field: 'id', operator: 'IN', value: ids.slice(i, i + 50) }]) }, toks[t])
+            .forEach(function (a) { set[a.id] = put['as_' + a.id] = str_(a.adset_id); });
+        }
+        ok = true;
+      } catch (e) { Logger.log('ชุดโฆษณา ' + acc + ': ' + e.message); }
+    }
+    if (Object.keys(put).length) cache.putAll(put, 21600);
+  });
+  items.forEach(function (c, i) {
+    const seen = {}, sets = [];
+    pick[i].forEach(function (a) { const id = set[a.id]; if (id && !seen[id]) { seen[id] = 1; sets.push({ id: id, board: a.board }); } });
+    c.sets = sets.slice(0, ADSETS_SHOWN); c.more_sets = sets.length - c.sets.length;
+    delete c._ads;
+  });
 }
 function reportsSheet_() {
   const ss = ss_();
@@ -2421,10 +2456,10 @@ const AD_TERMS_ = 'นิยาม: spend = ค่าแอด (บาท), msgs
   'cpb = ต้นทุนต่อซื้อ, cpm = ต้นทุนต่อทัก (ไม่ใช่ต้นทุนต่อพันการแสดงผล), close = ร้อยละของคนทักที่ซื้อ ' +
   'ช่วงเวลา: y = เมื่อวาน, d7 = 7 วันล่าสุด, p7 = 7 วันก่อนหน้านั้น, d30 = 30 วันล่าสุด, p30 = 30 วันก่อนหน้านั้น, mtd = ตั้งแต่ต้นเดือน, ' +
   'days = รายวัน [วันที่, spend, msgs, buys], best = คอนเทนต์ที่ได้ซื้อมากสุดใน 30 วัน, waste = คอนเทนต์ที่ใช้เงินแล้วยังไม่ได้ซื้อ, ' +
-  'ในแต่ละคอนเทนต์: ad = ชื่อแอดที่ใช้เงินมากสุด, ads = จำนวนแอดที่ใช้โพสต์นี้, board = กระดานที่ยิง, last = วันสุดท้ายที่ใช้เงิน (ก่อน end แปลว่าน่าจะหยุดยิงไปแล้ว), ref = รหัสอ้างอิง, ' +
+  'ในแต่ละคอนเทนต์: ad = ชื่อแอดที่ใช้เงินมากสุด, ads = จำนวนแอดที่ใช้โพสต์นี้, sets = ชุดโฆษณา (id และกระดาน), board = กระดานที่ยิง, last = วันสุดท้ายที่ใช้เงิน (ก่อน end แปลว่าน่าจะหยุดยิงไปแล้ว), ref = รหัสอ้างอิง, ' +
   'boards_d7 = ผล 7 วันแยกกระดาน (A = บัญชีรวม ใช้ยิงคอนเทนต์ใหม่ด้วย, B = บัญชีของแต่ละสาขา ไม่มีคอนเทนต์ใหม่ลงไปยิง), data_from = วันแรกที่มีข้อมูล ช่วงก่อนหน้านั้นห้ามนำมาเทียบ, ' +
   'signal = สัญญาณที่ระบบคำนวณจากกฎ, avg_cpb = ต้นทุนต่อซื้อเฉลี่ย 30 วันของทุกสาขา, budget = งบทั้งเดือนรวมทุกกระดาน และยอดที่คาดว่าจะใช้ถึงสิ้นเดือน ';
-const AD_RULES_ = 'กติกา: เมื่อพูดถึงคอนเทนต์หรือแอดตัวใด ให้เขียน [[ref]] ของตัวนั้น เช่น [[P123456789]] ระบบจะแสดงเป็นชื่อโพสต์พร้อมลิงก์และชื่อแอดให้เอง ห้ามเขียนเลข ID หรือเลขท้าย ID และไม่ต้องพิมพ์ชื่อโพสต์ซ้ำ ' +
+const AD_RULES_ = 'กติกา: เมื่อพูดถึงคอนเทนต์หรือแอดตัวใด ให้เขียน [[ref]] ของตัวนั้น เช่น [[P123456789]] ระบบจะแสดงเป็นชื่อโพสต์พร้อมลิงก์และ ID ชุดโฆษณาให้เอง ห้ามเขียนชื่อแอด เลข ID หรือเลขท้าย ID และไม่ต้องพิมพ์ชื่อโพสต์ซ้ำ ' +
   'ห้ามแนะนำให้หยุดหรือลดงบตัวที่ last เก่ากว่า end เพราะน่าจะหยุดไปแล้ว ' +
   'ใช้เฉพาะตัวเลขในข้อมูลที่ให้ ห้ามแต่งตัวเลข ถ้าข้อมูลไม่มีให้บอกตรงๆ ว่าไม่มี ' +
   'ผลของ 1-3 วันล่าสุดยังเพิ่มได้เพราะลูกค้าซื้อหลังเห็นแอดหลายวัน อย่าสรุปจากเมื่อวานวันเดียว และให้เตือนเมื่อจำนวนซื้อน้อย ' +
@@ -2449,15 +2484,16 @@ function dailyContext_(date) {
     } }
   };
 }
-/** แปลง [[ref]] ที่ AI เขียน เป็นชื่อโพสต์พร้อมลิงก์และชื่อแอด */
+/** แปลง [[ref]] ที่ AI เขียน เป็นชื่อโพสต์พร้อมลิงก์และ ID ชุดโฆษณา (⟦เลข⟧ หน้าเว็บแสดงเป็นปุ่มคัดลอก) */
 function refText_(t, m) {
   const by = {}; m.branches.forEach(function (b) { b.best.concat(b.waste).forEach(function (c) { if (c.ref) by[c.ref] = c; }); });
   const clean = function (v) { return String(v || '').replace(/[\[\]()*`]/g, ' ').replace(/\s+/g, ' ').trim(); };
   return String(t || '').replace(/`?\[\[\s*([^\[\]]+?)\s*\]\]`?/g, function (all, ref) {
     const c = by[ref]; if (!c) return ref;
-    const name = (c.code ? c.code + ' ' : '') + clean(c.title), ad = clean(c.ad);
-    return (/^https:\/\/[^\s()]+$/.test(c.url) ? '[' + name + '](' + c.url + ')' : '"' + name + '"') +
-      (ad && ad !== clean(c.title) ? ' (แอด "' + ad + '"' + (c.ads > 1 ? ' และอีก ' + (c.ads - 1) + ' แอด' : '') + ')' : '');
+    const name = (c.code ? c.code + ' ' : '') + clean(c.title), ad = clean(c.ad), sets = c.sets || [];
+    const tail = sets.length ? ' (ชุดโฆษณา ' + sets.map(function (x) { return '⟦' + x.id + '⟧ กระดาน ' + x.board; }).join(', ') + (c.more_sets ? ' และอีก ' + c.more_sets + ' ชุด' : '') + ')'
+      : ad && ad !== clean(c.title) ? ' (แอด "' + ad + '")' : '';
+    return (/^https:\/\/[^\s()]+$/.test(c.url) ? '[' + name + '](' + c.url + ')' : '"' + name + '"') + tail;
   });
 }
 function normalizeDaily_(r, m) {
