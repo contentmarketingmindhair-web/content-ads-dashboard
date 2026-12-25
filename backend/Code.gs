@@ -2499,7 +2499,7 @@ function refText_(t, m) {
   return String(t || '').replace(/`?\[\[\s*([^\[\]]+?)\s*\]\]`?/g, function (all, ref) {
     const c = by[ref]; if (!c) return ref;
     const name = (c.code ? c.code + ' ' : '') + clean(c.title), ad = clean(c.ad), sets = c.sets || [];
-    const tail = sets.length ? ' (ชุดโฆษณา ' + sets.map(function (x) { return '⟦' + x.id + '⟧ กระดาน ' + x.board; }).join(', ') + (c.more_sets ? ' และอีก ' + c.more_sets + ' ชุด' : '') + ')'
+    const tail = sets.length ? ' (ชุดโฆษณา ' + ['A', 'B'].map(function (b) { const l = sets.filter(function (x) { return x.board === b; }); return l.length ? 'กระดาน ' + b + ' ' + l.map(function (x) { return '⟦' + x.id + '⟧'; }).join(' ') : ''; }).filter(String).join(' ') + (c.more_sets ? ' และอีก ' + c.more_sets + ' ชุด' : '') + ')'
       : ad && ad !== clean(c.title) ? ' (แอด "' + ad + '")' : '';
     return (/^https:\/\/[^\s()]+$/.test(c.url) ? '[' + name + '](' + c.url + ')' : '"' + name + '"') + tail;
   });
