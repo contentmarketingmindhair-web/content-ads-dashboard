@@ -428,14 +428,22 @@ function upsertStats_(list) {
   const idx = {};
   data.forEach(function (r, i) { idx[String(r[0])] = i; });
   let added = 0, changed = 0;
+  const hit = [];
   list.forEach(function (o) {
     o.month = o.month || String(o.date).slice(0, 7);
     o.updated_at = now_();
     const row = toRow_('AdStats', o);
     if (idx[o.key] !== undefined) { data[idx[o.key]] = row; changed++; }
     else { idx[o.key] = data.length; data.push(row); added++; }
+    hit.push(idx[o.key]);
   });
-  if (data.length) s.getRange(2, 1, data.length, h.length).setValues(data);
+  // เขียนเฉพาะช่วงแถวที่เปลี่ยน (ช่วงที่ห่างกันไม่เกิน 500 แถวเขียนรวมกัน) เขียนทั้งแท็บช้าเกินไปเมื่อมีหลายหมื่นแถว
+  hit.sort(function (a, b) { return a - b; });
+  for (let i = 0; i < hit.length;) {
+    let j = i; while (j + 1 < hit.length && hit[j + 1] - hit[j] <= 500) j++;
+    s.getRange(hit[i] + 2, 1, hit[j] - hit[i] + 1, h.length).setValues(data.slice(hit[i], hit[j] + 1));
+    i = j + 1;
+  }
   return { added: added, changed: changed };
 }
 
@@ -946,21 +954,27 @@ function syncMeta(days, resume) {
   // งานย่อย = บัญชี × ช่วงวัน (ทีละ SYNC_CHUNK_DAYS วัน) บันทึกทีละงาน ถ้าใกล้ครบ 6 นาทีให้ทำต่อรอบหน้า
   const units = [];
   adAccounts_().forEach(function (acc) {
-    for (let back = days - 1; back >= 0; back -= SYNC_CHUNK_DAYS) {
+    // บัญชีของสาขามีแอดน้อย ดึงทีละ 16 วันได้ บัญชีรวมมีแอดมาก ต้องแบ่งย่อย
+    const chunk = acc.page_id ? 16 : SYNC_CHUNK_DAYS;
+    for (let back = days - 1; back >= 0; back -= chunk) {
       const s = fmtDate_(new Date(Date.now() - back * 86400000));
-      const u = fmtDate_(new Date(Date.now() - Math.max(back - SYNC_CHUNK_DAYS + 1, 0) * 86400000));
+      const u = fmtDate_(new Date(Date.now() - Math.max(back - chunk + 1, 0) * 86400000));
       units.push({ acc: acc, since: s, until: u, first: back === days - 1 });
     }
   });
   const done = resume ? JSON.parse(props.getProperty('SYNC_DONE') || '[]') : [];
   const notes = resume ? JSON.parse(props.getProperty('SYNC_NOTES') || '[]') : [];
   const dead = {};
-  let rows = 0, added = 0, changed = 0, left = 0;
+  let rows = 0, added = 0, changed = 0, left = 0, lastErr = null;
+  let fails = resume ? num_(props.getProperty('SYNC_FAILS')) : 0;
   units.forEach(function (un) {
     const key = un.acc.id + '|' + un.since;
     if (done.indexOf(key) >= 0 || dead[un.acc.id]) return;
     if (Date.now() - t0 > SYNC_BUDGET_MS) { left++; return; }
-    const r = syncAccount_(un.acc, JSON.stringify({ since: un.since, until: un.until }), toks, un.first);
+    let r;
+    // งานที่พลาด (เช่น รอล็อกนานเกินไป) เก็บไว้ทำรอบหน้า ไม่ให้ทั้งชุดหยุด
+    try { r = syncAccount_(un.acc, JSON.stringify({ since: un.since, until: un.until }), toks, un.first); }
+    catch (e) { fails++; lastErr = e; if (fails > SYNC_MAX_FAILS) throw e; left++; return; }
     if (r.note) notes.push(r.note);
     if (r.noAccess) dead[un.acc.id] = 1;
     rows += r.rows; added += r.added; changed += r.changed;
@@ -968,6 +982,7 @@ function syncMeta(days, resume) {
   });
   props.setProperty('SYNC_DONE', JSON.stringify(done));
   props.setProperty('SYNC_NOTES', JSON.stringify(notes.slice(-20)));
+  props.setProperty('SYNC_FAILS', String(fails));
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'continueSync') ScriptApp.deleteTrigger(t); });
   if (left) {
     // ยังไม่ครบ ตั้งให้ทำต่อเองในอีก 1 นาที
@@ -976,12 +991,13 @@ function syncMeta(days, resume) {
   } else {
     props.setProperty('LAST_SYNC', now_());
     props.setProperty('LAST_SYNC_NOTE', notes.join(' | ').slice(0, 900));
-    props.deleteProperty('SYNC_DONE'); props.deleteProperty('SYNC_NOTES');
+    props.deleteProperty('SYNC_DONE'); props.deleteProperty('SYNC_NOTES'); props.deleteProperty('SYNC_FAILS');
   }
-  log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'ดึง Meta', { days: days, rows: rows, added: added, left: left, notes: notes.length });
+  log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'ดึง Meta', { days: days, rows: rows, added: added, left: left, notes: notes.length, error: lastErr ? lastErr.message : undefined });
   return { rows: rows, added: added, changed: changed, left: left, notes: notes };
 }
 const SYNC_CHUNK_DAYS = 3;
+const SYNC_MAX_FAILS = 8;
 const SYNC_BUDGET_MS = 4.5 * 60 * 1000;
 function continueSync() { syncMeta(num_(PropertiesService.getScriptProperties().getProperty('SYNC_DAYS')) || 3, true); }
 
@@ -1177,6 +1193,8 @@ function nightlySync() {
   }
 }
 function backfill90() { syncMeta(90); }
+/** เรียกเองจากตัวแก้ไข: ดึงผลแอด 31 วันล่าสุดใหม่ (พอสำหรับบทวิเคราะห์ทุกเช้า เร็วกว่า backfill90 มาก) */
+function backfill31() { syncMeta(31); }
 /** เรียกเองจากตัวแก้ไข: ดึงผลแอดตั้งแต่วันที่ 1 ของเดือนนี้ */
 function syncThisMonth() { syncMeta(+fmtDate_(new Date()).slice(8, 10)); }
 /** เรียกใช้ 1 ครั้ง: ตั้งให้ดึงผลแอดทุกคืนตอนตี 4 */
@@ -2307,8 +2325,9 @@ function dailyMetrics_() {
   const mk = function (name) { const o = { branch: name, days: {}, cont: {}, boards: { A: sum0_(), B: sum0_() } }; wk.forEach(function (k) { o[k] = sum0_(); }); return o; };
   const total = mk('รวม'), br = {};
   Object.keys(names).forEach(function (id) { br[names[id]] = mk(names[id]); });
-  const contents = rows_('Contents').map(contentOut_), match = matcher_(contents), title = {};
-  contents.forEach(function (c) { title[c.code] = c.title; });
+  const contents = rows_('Contents').map(contentOut_), match = matcher_(contents), byCode = {}, posts = {};
+  contents.forEach(function (c) { byCode[c.code] = c; });
+  postsSheet_(); rows_('Posts').forEach(function (p) { if (str_(p.status) === 'ok') posts[str_(p.story_id)] = p; });
   rows_('AdStats').forEach(function (r) {
     if (r.source === 'manual') return;  // ยอดกรอกเองเป็นรายเดือน ไม่มีวันที่จริง
     const d = ymd_(r.date); if (!d || d < from || d > end) return;
@@ -2324,12 +2343,21 @@ function dailyMetrics_() {
     });
     if (d >= w.d30[0]) {
       const sid = str_(r.story_id), code = str_(r.code) || match(str_(r.ad_id), r.ad_name, sid), k = code || sid || str_(r.ad_id);
-      const c = b.cont[k] || (b.cont[k] = { id: k, title: str_(code && title[code] || r.ad_name, 70), spend: 0, msgs: 0, buys: 0 });
+      const c = b.cont[k] || (b.cont[k] = { code: code, sid: sid, key: k, ads: {}, last: '', spend: 0, msgs: 0, buys: 0 });
       sumAdd_(c, sp, mg, by);
+      const a = c.ads[str_(r.ad_id)] || (c.ads[str_(r.ad_id)] = { name: str_(r.ad_name, 60), board: board, acc: str_(r.ad_account_id), last: '', spend: 0 });
+      a.spend += sp; if (sp && d > a.last) a.last = d; if (sp && d > c.last) c.last = d;
     }
   });
   const avg = total.d30.buys ? Math.round(total.d30.spend / total.d30.buys) : null;
-  const cOut = function (c) { const o = sumOut_(c); return { id: c.id, title: c.title, spend: o.spend, msgs: o.msgs, buys: o.buys, cpb: o.cpb }; };
+  // คอนเทนต์ที่มีหลายแอด: บอกชื่อแอดที่ใช้เงินมากสุดและจำนวนแอด ให้ทีมหาใน Ads Manager ได้
+  const cOut = function (c) {
+    const o = sumOut_(c), x = byCode[c.code] || {}, p = posts[c.sid] || {}, ids = Object.keys(c.ads).sort(function (a, b) { return c.ads[b].spend - c.ads[a].spend; }), a = c.ads[ids[0]];
+    return { ref: c.code || 'P' + c.key.slice(-9), code: c.code, title: str_(x.title || p.title || a.name, 60), url: str_(x.url || p.url, 200), ad: a.name, ads: ids.length,
+      board: ids.map(function (i) { return c.ads[i].board; }).filter(function (v, i, l) { return l.indexOf(v) === i; }).sort().join('+'),
+      last: c.last, spend: o.spend, msgs: o.msgs, buys: o.buys, cpb: o.cpb,
+      _ads: ids.map(function (i) { return { id: i, acc: c.ads[i].acc, board: c.ads[i].board, last: c.ads[i].last }; }) };
+  };
   const out = function (b) {
     const o = { branch: b.branch }; wk.forEach(function (k) { o[k] = sumOut_(b[k]); });
     o.boards_d7 = { A: sumOut_(b.boards.A), B: sumOut_(b.boards.B) };
@@ -2344,6 +2372,7 @@ function dailyMetrics_() {
     o.waste = avg ? cs.filter(function (c) { return !c.buys && c.spend >= avg; }).sort(function (a, b) { return b.spend - a.spend; }).slice(0, 3).map(cOut) : [];
     return o;
   }).filter(function (b) { return b.d30.spend > 0 || b.p30.spend > 0; });
+  fillAdsets_(branches);
   const rank = ['ต้องแก้', 'เพิ่มงบได้', 'คงไว้', 'ข้อมูลน้อย', 'ยิงน้อย'];
   branches.sort(function (a, b) { return rank.indexOf(a.signal.tag) - rank.indexOf(b.signal.tag) || b.d7.spend - a.d7.spend; });
   const tot = out(total), budget = monthBudget_(month);
@@ -2355,6 +2384,39 @@ function dailyMetrics_() {
       per_day_left: left > 0 ? Math.round((budget - tot.mtd.spend) / left) : null },
     data_from: first, last_sync: sync, stale: sync.slice(0, 10) < today
   };
+}
+/** หา ID ชุดโฆษณาของคอนเทนต์ที่แสดงในรายงาน (ชื่อแอดซ้ำกันได้ ทีมจึงค้นใน Ads Manager ด้วย ID) ตัวที่ยังยิงอยู่แสดงก่อน */
+const ADSETS_SHOWN = 4;
+function fillAdsets_(branches) {
+  const items = []; branches.forEach(function (b) { items.push.apply(items, b.best.concat(b.waste)); });
+  const byAcc = {}, cache = CacheService.getScriptCache(), set = {}, pick = {};
+  items.forEach(function (c, i) {
+    // ยังยิงอยู่: เอาเฉพาะแอดที่ใช้เงินในวันล่าสุดของคอนเทนต์ เพื่อไม่ให้ปนกับชุดที่หยุดไปแล้ว
+    pick[i] = c._ads.filter(function (a) { return a.last === c.last; }).slice(0, 20);
+    pick[i].forEach(function (a) { (byAcc[a.acc] = byAcc[a.acc] || {})[a.id] = 1; });
+  });
+  Object.keys(byAcc).forEach(function (acc) {
+    const all = Object.keys(byAcc[acc]), hit = cache.getAll(all.map(function (a) { return 'as_' + a; })) || {}, put = {};
+    all.forEach(function (a) { if (hit['as_' + a]) set[a] = hit['as_' + a]; });
+    const ids = all.filter(function (a) { return !set[a]; }), toks = tokens_();
+    let ok = !ids.length;
+    for (let t = 0; t < toks.length && !ok; t++) {
+      try {
+        for (let i = 0; i < ids.length; i += 50) {
+          graph_('act_' + acc + '/ads', { fields: 'id,adset_id', limit: 50, filtering: JSON.stringify([{ field: 'id', operator: 'IN', value: ids.slice(i, i + 50) }]) }, toks[t])
+            .forEach(function (a) { set[a.id] = put['as_' + a.id] = str_(a.adset_id); });
+        }
+        ok = true;
+      } catch (e) { Logger.log('ชุดโฆษณา ' + acc + ': ' + e.message); }
+    }
+    if (Object.keys(put).length) cache.putAll(put, 21600);
+  });
+  items.forEach(function (c, i) {
+    const seen = {}, sets = [];
+    pick[i].forEach(function (a) { const id = set[a.id]; if (id && !seen[id]) { seen[id] = 1; sets.push({ id: id, board: a.board }); } });
+    c.sets = sets.slice(0, ADSETS_SHOWN); c.more_sets = sets.length - c.sets.length;
+    delete c._ads;
+  });
 }
 function reportsSheet_() {
   const ss = ss_();
@@ -2414,9 +2476,12 @@ const AD_TERMS_ = 'นิยาม: spend = ค่าแอด (บาท), msgs
   'cpb = ต้นทุนต่อซื้อ, cpm = ต้นทุนต่อทัก (ไม่ใช่ต้นทุนต่อพันการแสดงผล), close = ร้อยละของคนทักที่ซื้อ ' +
   'ช่วงเวลา: y = เมื่อวาน, d7 = 7 วันล่าสุด, p7 = 7 วันก่อนหน้านั้น, d30 = 30 วันล่าสุด, p30 = 30 วันก่อนหน้านั้น, mtd = ตั้งแต่ต้นเดือน, ' +
   'days = รายวัน [วันที่, spend, msgs, buys], best = คอนเทนต์ที่ได้ซื้อมากสุดใน 30 วัน, waste = คอนเทนต์ที่ใช้เงินแล้วยังไม่ได้ซื้อ, ' +
+  'ในแต่ละคอนเทนต์: ad = ชื่อแอดที่ใช้เงินมากสุด, ads = จำนวนแอดที่ใช้โพสต์นี้, sets = ชุดโฆษณา (id และกระดาน), board = กระดานที่ยิง, last = วันสุดท้ายที่ใช้เงิน (ก่อน end แปลว่าน่าจะหยุดยิงไปแล้ว), ref = รหัสอ้างอิง, ' +
   'boards_d7 = ผล 7 วันแยกกระดาน (A = บัญชีรวม ใช้ยิงคอนเทนต์ใหม่ด้วย, B = บัญชีของแต่ละสาขา ไม่มีคอนเทนต์ใหม่ลงไปยิง), data_from = วันแรกที่มีข้อมูล ช่วงก่อนหน้านั้นห้ามนำมาเทียบ, ' +
   'signal = สัญญาณที่ระบบคำนวณจากกฎ, avg_cpb = ต้นทุนต่อซื้อเฉลี่ย 30 วันของทุกสาขา, budget = งบทั้งเดือนรวมทุกกระดาน และยอดที่คาดว่าจะใช้ถึงสิ้นเดือน ';
-const AD_RULES_ = 'กติกา: ใช้เฉพาะตัวเลขในข้อมูลที่ให้ ห้ามแต่งตัวเลข ถ้าข้อมูลไม่มีให้บอกตรงๆ ว่าไม่มี ' +
+const AD_RULES_ = 'กติกา: เมื่อพูดถึงคอนเทนต์หรือแอดตัวใด ให้เขียน [[ref]] ของตัวนั้น เช่น [[P123456789]] ระบบจะแสดงเป็นชื่อโพสต์พร้อมลิงก์และ ID ชุดโฆษณาให้เอง ห้ามเขียนชื่อแอด เลข ID หรือเลขท้าย ID และไม่ต้องพิมพ์ชื่อโพสต์ซ้ำ ' +
+  'ห้ามแนะนำให้หยุดหรือลดงบตัวที่ last เก่ากว่า end เพราะน่าจะหยุดไปแล้ว ' +
+  'ใช้เฉพาะตัวเลขในข้อมูลที่ให้ ห้ามแต่งตัวเลข ถ้าข้อมูลไม่มีให้บอกตรงๆ ว่าไม่มี ' +
   'ผลของ 1-3 วันล่าสุดยังเพิ่มได้เพราะลูกค้าซื้อหลังเห็นแอดหลายวัน อย่าสรุปจากเมื่อวานวันเดียว และให้เตือนเมื่อจำนวนซื้อน้อย ' +
   'ถ้าทักมากแต่ซื้อน้อย ให้ชี้ไปที่การตอบแชตหรือข้อเสนอ ถ้าค่าทักแพง ให้ชี้ไปที่คอนเทนต์หรือกลุ่มเป้าหมาย ' +
   'แนะนำเพิ่มงบครั้งละไม่เกิน 20% งบต่อชุดโฆษณาไม่เกิน 1,000 บาท/วัน และคุณแนะนำได้อย่างเดียว แก้แอดเองไม่ได้ ' +
@@ -2439,6 +2504,18 @@ function dailyContext_(date) {
     } }
   };
 }
+/** แปลง [[ref]] ที่ AI เขียน เป็นชื่อโพสต์พร้อมลิงก์และ ID ชุดโฆษณา (⟦เลข⟧ หน้าเว็บแสดงเป็นปุ่มคัดลอก) */
+function refText_(t, m) {
+  const by = {}; m.branches.forEach(function (b) { b.best.concat(b.waste).forEach(function (c) { if (c.ref) by[c.ref] = c; }); });
+  const clean = function (v) { return String(v || '').replace(/[\[\]()*`]/g, ' ').replace(/\s+/g, ' ').trim(); };
+  return String(t || '').replace(/`?\[\[\s*([^\[\]]+?)\s*\]\]`?/g, function (all, ref) {
+    const c = by[ref]; if (!c) return ref;
+    const name = (c.code ? c.code + ' ' : '') + clean(c.title), ad = clean(c.ad), sets = c.sets || [];
+    const tail = sets.length ? ' (ชุดโฆษณา ' + sets.map(function (x) { return '⟦' + x.id + '⟧ กระดาน ' + x.board; }).join(', ') + (c.more_sets ? ' และอีก ' + c.more_sets + ' ชุด' : '') + ')'
+      : ad && ad !== clean(c.title) ? ' (แอด "' + ad + '")' : '';
+    return (/^https:\/\/[^\s()]+$/.test(c.url) ? '[' + name + '](' + c.url + ')' : '"' + name + '"') + tail;
+  });
+}
 function normalizeDaily_(r, m) {
   r = r || {};
   const known = {}, seen = {}; m.branches.forEach(function (b) { known[b.branch] = 1; });
@@ -2447,6 +2524,9 @@ function normalizeDaily_(r, m) {
     branches: (r.branches || []).filter(function (b) { if (!b || !known[b.branch] || seen[b.branch]) return false; seen[b.branch] = 1; return true; })
       .map(function (b) { return { branch: b.branch, analysis: str_(b.analysis, 900), action: str_(b.action, 700) }; }) };
   if (!out.overview || !out.branches.length) throw new Error('AI ตอบไม่ครบ');
+  out.overview = refText_(out.overview, m);
+  out.priorities.forEach(function (p) { p.action = refText_(p.action, m); });
+  out.branches.forEach(function (b) { b.analysis = refText_(b.analysis, m); b.action = refText_(b.action, m); });
   return out;
 }
 
@@ -2495,7 +2575,7 @@ function jobResult_(j, r) {
   const code = str_(j.code);
   if (code === CHAT_CODE) {
     const a = str_(r && r.answer, 6000); if (!a) throw new Error('AI ไม่ได้ตอบ');
-    return { q: chatOut_(j).q, a: a };
+    return { q: chatOut_(j).q, a: refText_(a, latestReport_()) };
   }
   const ctx = jobContext_(j);
   return code.indexOf(DAILY_CODE) === 0 ? normalizeDaily_(r, ctx.metrics) : normalizeBrief_(r, ctx.auds, ctx.past.length, ctx.board);
