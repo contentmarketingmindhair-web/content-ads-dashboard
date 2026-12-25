@@ -11,7 +11,7 @@
 5. ถ้าตอบ `duplicate: true` แปลว่าโพสต์นี้บันทึกไว้แล้ว ไม่ต้องทำซ้ำ
 
 ## 2. เมื่อทีมแอดสั่ง "ยิงคอนเทนต์ที่เลือกไว้"
-1. `tools/cad.sh pickedForAds` ได้รายการที่ติ๊กไว้พร้อม `brief` (objective, budget ต่อวัน, days, audience_id/audience_name, new_audience, audience_note, placement, note)
+1. `tools/cad.sh pickedForAds` ได้รายการที่ติ๊กไว้พร้อม `brief` (objective, budget ต่อวัน, days, audience_id/audience_name, new_audience, audience_note, placement, cta, note)
 2. หา `ad_account_id` ของสาขาจาก `pages`
 3. สร้างแคมเปญ/ชุดโฆษณา/แอดใน Meta (Facebook Ads connector หรือ Marketing API) โดยใช้โพสต์เดิม (`object_story_id` = `post_id`)
 
@@ -22,6 +22,7 @@
   คิดกลุ่มใหม่ได้เฉพาะเมื่อ `new_audience: true` และต้องเสนอรายละเอียดให้คนอนุมัติก่อนสร้าง
   ถ้าบรีฟไม่ระบุกลุ่มและไม่ได้ติ๊กให้คิดใหม่ ให้ถามกลับ ห้ามเดา
 - งบต่อวันต่อแอดห้ามเกิน 1,000 บาท และห้ามเกินที่บรีฟระบุ ถ้าบรีฟไม่ระบุงบให้ถามกลับ
+- **ปุ่มบนแอด (`cta`):** ถ้าเป็น "ส่งข้อความ (Messenger)" หรือบรีฟเก่าที่ไม่มีค่านี้ ให้แอดมีปุ่ม "ส่งข้อความ" เสมอ: ชุดโฆษณาตั้ง `destination_type: MESSENGER` (optimization เป็น CONVERSATIONS) และครีเอทีฟใช้โพสต์เดิม (`object_story_id`) พร้อม `call_to_action: {type: MESSAGE_PAGE, value: {app_destination: MESSENGER}}` ถ้า Meta ไม่รับปุ่มกับโพสต์นั้น ให้แจ้งคนสั่งงาน ห้ามข้ามเงียบ ถ้าเป็น "ไม่ใส่ปุ่ม" ให้ใช้โพสต์ตามเดิม
 - ห้ามแก้ หยุด หรือลบแอดที่มีอยู่แล้ว ถ้าไม่ได้ถูกสั่งตรงๆ
 
 4. สร้างเสร็จ `tools/cad.sh setAd <code> '{"ad_ids":"<ad_id>"}'` (สถานะยังเป็น "เลือกยิงแล้ว" จนคนเปิดแอด ระบบจะเปลี่ยนเป็น "กำลังยิง" เองเมื่อมีค่าใช้จ่าย)
