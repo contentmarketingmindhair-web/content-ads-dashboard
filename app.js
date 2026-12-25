@@ -1624,7 +1624,7 @@ function renderDaily() {
   $('#iaSub').textContent = `ตัวเลขถึงวันที่ ${rDay(m.end)}`;
   const w = [];
   if (m.stale) w.push(`ระบบดึงข้อมูลจาก Meta ล่าสุด ${m.last_sync ? m.last_sync.replace('T', ' ').slice(0, 16) : 'เมื่อไรไม่ทราบ'} ตัวเลขของเมื่อวานอาจยังไม่ครบ`);
-  if (m.data_from > m.windows.p30[0]) w.push(`มีข้อมูลตั้งแต่ ${rDay(m.data_from)} เท่านั้น ช่วงเทียบที่เก่ากว่านั้นยังไม่ครบ`);
+  if (m.data_from > m.windows.d30[0]) w.push(`มีข้อมูลตั้งแต่ ${rDay(m.data_from)} เท่านั้น ช่วงเทียบที่เก่ากว่านั้นยังไม่ครบ`);
   iaErrDaily(w.join(' · '));
   const over = b.amount ? b.projected - b.amount : 0;
   $('#iaKpis').innerHTML = [

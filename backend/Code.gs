@@ -1177,6 +1177,8 @@ function nightlySync() {
   }
 }
 function backfill90() { syncMeta(90); }
+/** เรียกเองจากตัวแก้ไข: ดึงผลแอด 31 วันล่าสุดใหม่ (พอสำหรับบทวิเคราะห์ทุกเช้า เร็วกว่า backfill90 มาก) */
+function backfill31() { syncMeta(31); }
 /** เรียกเองจากตัวแก้ไข: ดึงผลแอดตั้งแต่วันที่ 1 ของเดือนนี้ */
 function syncThisMonth() { syncMeta(+fmtDate_(new Date()).slice(8, 10)); }
 /** เรียกใช้ 1 ครั้ง: ตั้งให้ดึงผลแอดทุกคืนตอนตี 4 */
