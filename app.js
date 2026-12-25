@@ -131,7 +131,7 @@ function simGroups(items) {
 }
 
 /* ---------------- routing / roles ---------------- */
-const views = ['dashboard', 'content', 'ads', 'import', 'report', 'fresh', 'leads', 'orders', 'fix'];
+const views = ['dashboard', 'content', 'ads', 'ai', 'import', 'report', 'fresh', 'leads', 'orders', 'fix'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
 function route() {
   if (!D) return;
@@ -142,6 +142,7 @@ function route() {
   const sec = v === 'fresh' ? 'report' : v;
   for (const x of views) if (x !== 'fresh') $('#v-' + x).hidden = x !== sec;
   if (sec === 'report') setReportMode(v === 'fresh');
+  if (sec === 'ai') openAi();
   document.querySelectorAll('nav a').forEach(a => a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 addEventListener('hashchange', route);
@@ -1584,6 +1585,122 @@ function renderAll() {
   $('#hello').hidden = false; $('#hello').innerHTML = `<b>สวัสดี ${esc(D.me.name)}</b> <span>${esc(HELLO[D.me.team] || '')}</span>`;
   renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); renderOrders(); renderFixMenu(); route();
 }
+
+/* ---------------- วิเคราะห์แอดทุกเช้า + แชตกับ AI ---------------- */
+let IA = null, iaChat = null, iaTimer = 0, iaOpen = null, iaSending = false;
+const iaTag = t => `<span class="sig ${({'ต้องแก้': 'bad', 'เพิ่มงบได้': 'good'})[t] || ''}">${esc(t)}</span>`;
+const iaChg = (c, p, b) => chg(c, p, b).replace(' จากเดือนก่อน', '');
+const iaPct = n => n == null ? '–' : n.toLocaleString('th-TH', {maximumFractionDigits: 1}) + '%';
+const iaWait = s => s === 'รอ' || s === 'กำลังคิด';
+/** ข้อความจาก AI: รองรับแค่ **ตัวหนา** รายการขีด และขึ้นบรรทัด (escape ก่อนเสมอ) */
+function iaText(t) {
+  let h = '', ul = false;
+  for (const l of String(t || '').split('\n')) {
+    const m = l.match(/^\s*[-•*]\s+(.*)$/), x = esc(m ? m[1] : l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    if (m) { h += (ul ? '' : '<ul>') + `<li>${x}</li>`; ul = true; continue; }
+    if (ul) { h += '</ul>'; ul = false; }
+    if (l.trim()) h += `<p>${x}</p>`;
+  }
+  return h + (ul ? '</ul>' : '');
+}
+const iaShown = () => !$('#v-ai').hidden && !document.hidden;
+function openAi() { loadDaily(); loadChat(); }
+async function loadDaily(date = $('#iaDate').value) {
+  try { IA = await api('aiDaily', date && IA && date !== IA.dates[0] ? date : ''); iaErrDaily(''); renderDaily(); } catch (e) { iaErrDaily('โหลดบทวิเคราะห์ไม่สำเร็จ: ' + e.message); }
+  iaPoll();
+}
+function iaErrDaily(t) { $('#iaWarn').hidden = !t; $('#iaWarn').textContent = t; }
+async function loadChat() {
+  try { iaChat = await api('aiChatList'); renderChat(); } catch (e) { $('#iaErr').textContent = 'โหลดแชตไม่สำเร็จ: ' + e.message; }
+  iaPoll();
+}
+/** ระหว่างรอ AI ถามผลทุก 6 วินาที เฉพาะตอนเปิดหน้านี้อยู่ */
+function iaPoll() {
+  clearTimeout(iaTimer);
+  const chat = iaChat && iaChat.rows.some(r => iaWait(r.status)), day = IA && iaWait(IA.status);
+  if (!chat && !day) return;
+  iaTimer = setTimeout(() => { if (!iaShown()) return; if (chat) loadChat(); if (day) loadDaily(); }, 6000);
+}
+document.addEventListener('visibilitychange', () => { if (D && iaShown()) openAi(); });
+function iaNoMac(w) { return `Mac ที่ใช้คิดยังไม่ออนไลน์${w.seen ? ' (ติดต่อล่าสุด ' + w.seen + ')' : ''} เปิดเครื่องแล้ว AI จะทำต่อเอง`; }
+function renderDaily() {
+  const canRe = D.me.team === 'admin' || D.me.team === 'ads', m = IA.metrics;
+  $('#iaRe').hidden = !canRe;
+  fillSelect($('#iaDate'), IA.dates.length ? IA.dates.map(d => [d, rDay(d)]) : [['', 'ยังไม่มี']], m ? m.date : '');
+  if (!m) {
+    $('#iaSub').textContent = 'ยังไม่มีรายงาน ระบบสร้างให้ทุกเช้าก่อน 8 โมง' + (canRe ? ' หรือกด "วิเคราะห์ใหม่" เพื่อสร้างตอนนี้' : '');
+    for (const s of ['#iaKpis', '#iaOver', '#iaTbl']) $(s).innerHTML = ''; $('#iaOver').hidden = true; return;
+  }
+  const t = m.total, b = m.budget;
+  $('#iaHead').textContent = m.date === today() ? 'วิเคราะห์แอดเช้านี้' : 'วิเคราะห์แอดวันที่ ' + rDay(m.date);
+  $('#iaSub').textContent = `ตัวเลขถึงวันที่ ${rDay(m.end)}`;
+  const w = [];
+  if (m.stale) w.push(`ระบบดึงข้อมูลจาก Meta ล่าสุด ${m.last_sync ? m.last_sync.replace('T', ' ').slice(0, 16) : 'เมื่อไรไม่ทราบ'} ตัวเลขของเมื่อวานอาจยังไม่ครบ`);
+  if (m.data_from > m.windows.p30[0]) w.push(`มีข้อมูลตั้งแต่ ${rDay(m.data_from)} เท่านั้น ช่วงเทียบที่เก่ากว่านั้นยังไม่ครบ`);
+  iaErrDaily(w.join(' · '));
+  const over = b.amount ? b.projected - b.amount : 0;
+  $('#iaKpis').innerHTML = [
+    ['ซื้อเมื่อวาน', fmt(t.y.buys), `เฉลี่ย 7 วัน ${(t.d7.buys / 7).toLocaleString('th-TH', {maximumFractionDigits: 1})}/วัน`, 'hot'],
+    ['ค่าแอดเมื่อวาน', baht(t.y.spend), `เฉลี่ย 7 วัน ${baht(Math.round(t.d7.spend / 7))}/วัน`],
+    ['ต้นทุนต่อซื้อ 7 วัน', baht(t.d7.cpb), iaChg(t.d7.cpb, t.p7.cpb, 'down').replace('</small>', ' จาก 7 วันก่อน</small>') || 'ไม่มีช่วงก่อนให้เทียบ'],
+    ['ต้นทุนต่อทัก 7 วัน', baht(t.d7.cpm), iaChg(t.d7.cpm, t.p7.cpm, 'down').replace('</small>', ' จาก 7 วันก่อน</small>') || 'ไม่มีช่วงก่อนให้เทียบ'],
+    ['งบ' + mLabel(b.month), baht(b.spent), b.amount ? `จาก ${baht(b.amount)} · คาดสิ้นเดือน ${baht(b.projected)} (${over > 0 ? 'เกิน' : 'เหลือ'} ${baht(Math.abs(over))})` : 'ยังไม่ได้ตั้งงบ']
+  ].map(([l, n, s, c]) => `<div class="kpi ${c || ''}"><span>${l}</span><div class="num">${n}</div><small>${s}</small></div>`).join('');
+  const ai = IA.ai, st = iaWait(IA.status) ? (IA.worker.online ? 'AI กำลังเขียนบทวิเคราะห์ ใช้เวลาราว 1–3 นาที' : iaNoMac(IA.worker)) : IA.status === 'ไม่สำเร็จ' ? 'AI เขียนบทวิเคราะห์ไม่สำเร็จ: ' + IA.error + (canRe ? ' กด "วิเคราะห์ใหม่" ได้' : '') : '';
+  $('#iaOver').hidden = false;
+  $('#iaOver').innerHTML = '<h2>ภาพรวมทุกสาขา</h2>' + (ai ? `<div class="iatext">${iaText(ai.overview)}</div>${ai.priorities.length ? `<h3>ควรทำวันนี้</h3><ol class="iado">${ai.priorities.map(p => `<li><b>${esc(p.branch)}</b> ${esc(p.action)}</li>`).join('')}</ol>` : ''}` :
+    `<p>ต้องแก้ ${m.branches.filter(x => x.signal.tag === 'ต้องแก้').length} สาขา · เพิ่มงบได้ ${m.branches.filter(x => x.signal.tag === 'เพิ่มงบได้').length} สาขา จากกฎที่ระบบคำนวณ</p>`) +
+    (st ? `<p class="mute" role="status">${esc(st)}</p>` : ai ? `<p class="mute iahint">AI เขียนเมื่อ ${esc(IA.done_at)} ตรวจกับตัวเลขก่อนปรับงบจริง</p>` : '');
+  const byB = Object.fromEntries((ai ? ai.branches : []).map(x => [x.branch, x]));
+  if (!iaOpen) iaOpen = new Set(m.branches.filter(x => x.signal.tag === 'ต้องแก้').slice(0, innerWidth > 600 ? 3 : 0).map(x => x.branch));
+  const cont = (h, l) => l.length ? `<div><h4>${h}</h4><ul>${l.map(c => `<li>${/^C\d/.test(c.id) ? `<span class="code">${esc(c.id)}</span> ` : ''}${esc(c.title || c.id)} <span class="mute">${baht(c.spend)} · ${fmt(c.msgs)} ทัก · ${fmt(c.buys)} ซื้อ</span></li>`).join('')}</ul></div>` : '';
+  const bd = (n, x) => x.spend ? `กระดาน ${n} ${baht(x.spend)} ได้ ${fmt(x.buys)} ซื้อ${x.cpb ? ` (${baht(x.cpb)}/ซื้อ)` : ''}` : '';
+  $('#iaTbl').innerHTML = `<thead><tr><th>สาขา</th><th>สัญญาณ</th><th class="n">เมื่อวาน</th><th class="n">ค่าแอด 7 วัน</th><th class="n">ซื้อ 7 วัน</th><th class="n">ต้นทุน/ซื้อ</th><th class="n">ต้นทุน/ทัก</th><th class="n">ทักแล้วซื้อ</th></tr></thead><tbody>` +
+    m.branches.map((x, i) => {
+      const a = byB[x.branch], on = iaOpen.has(x.branch);
+      return `<tr><td><button type="button" class="iabr" data-b="${esc(x.branch)}" aria-expanded="${on}" aria-controls="iad${i}"><span class="caret" aria-hidden="true">›</span>${esc(x.branch)}</button></td><td>${iaTag(x.signal.tag)}</td>
+        <td class="n">${fmt(x.y.buys)} ซื้อ<br><small class="mute">${baht(x.y.spend)}</small></td><td class="n">${baht(x.d7.spend)}</td><td class="n">${fmt(x.d7.buys)}<br><small>${iaChg(x.d7.buys, x.p7.buys)}</small></td>
+        <td class="n"><b>${baht(x.d7.cpb)}</b><br><small>${iaChg(x.d7.cpb, x.p7.cpb, 'down')}</small></td><td class="n">${baht(x.d7.cpm)}<br><small>${iaChg(x.d7.cpm, x.p7.cpm, 'down')}</small></td><td class="n">${iaPct(x.d7.close)}</td></tr>
+      <tr class="iadet" id="iad${i}"${on ? '' : ' hidden'}><td colspan="8" data-l=""><div class="iabox">
+        ${a ? `<p>${esc(a.analysis)}</p><p><b>แนะนำ:</b> ${esc(a.action)}</p>` : ''}
+        <p class="mute">ระบบคำนวณ: ${esc(x.signal.why)}</p>
+        <p class="mute">7 วัน: ${[bd('A', x.boards_d7.A), bd('B', x.boards_d7.B)].filter(Boolean).join(' · ') || 'ไม่มีค่าแอด'}</p>
+        <div class="iacont">${cont('ขายได้ดีใน 30 วัน', x.best)}${cont('ใช้เงินแล้วยังไม่ได้ซื้อใน 30 วัน', x.waste)}</div></div></td></tr>`;
+    }).join('') + '</tbody>';
+}
+$('#iaTbl').onclick = e => {
+  const b = e.target.closest('.iabr'); if (!b) return;
+  const on = b.getAttribute('aria-expanded') !== 'true';
+  b.setAttribute('aria-expanded', on); document.getElementById(b.getAttribute('aria-controls')).hidden = !on;
+  iaOpen[on ? 'add' : 'delete'](b.dataset.b);
+};
+$('#iaJump').onclick = e => { e.preventDefault(); $('#iaChat').scrollIntoView({behavior: 'smooth'}); };
+new ResizeObserver(() => document.documentElement.style.setProperty('--hh', document.querySelector('header').offsetHeight + 'px')).observe(document.querySelector('header'));
+$('#iaDate').onchange = () => loadDaily();
+$('#iaRe').onclick = async () => {
+  const b = $('#iaRe'); b.disabled = true; $('#iaSub').textContent = 'กำลังคำนวณตัวเลขใหม่…';
+  try { IA = await api('aiDailyRefresh'); renderDaily(); } catch (e) { iaErrDaily('วิเคราะห์ใหม่ไม่สำเร็จ: ' + e.message); if (IA) $('#iaSub').textContent = ''; }
+  b.disabled = false; iaPoll();
+};
+const IA_SUG = ['วันนี้ควรทำอะไรก่อน', 'สาขาไหนควรเพิ่มงบ', 'ทำไมต้นทุนต่อซื้อขึ้น', 'คอนเทนต์ไหนควรหยุดยิง'];
+$('#iaSug').innerHTML = IA_SUG.map(q => `<button type="button" class="chip btn">${q}</button>`).join('');
+$('#iaSug').onclick = e => { const b = e.target.closest('button'); if (b) { $('#iaQ').value = b.textContent; $('#iaQ').focus(); } };
+function renderChat() {
+  const box = $('#iaMsgs'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 60, first = !box.childElementCount, w = iaChat.worker;
+  $('#iaWorker').textContent = w.online ? 'ทีมเห็นแชตนี้ร่วมกัน ตอบในราว 1–2 นาที · AI แนะนำอย่างเดียว ไม่แก้แอด' : iaNoMac(w);
+  const h = iaChat.rows.map(r => `<div class="msg me"><small>${esc(r.by)} · ${esc(dtLabel(r.at))}</small><div>${iaText(r.q)}</div></div>
+    <div class="msg ai"><small>AI</small><div>${r.a ? iaText(r.a) : iaWait(r.status) ? `<p class="mute">${r.status === 'กำลังคิด' ? 'กำลังคิด…' : w.online ? 'รอ AI รับคำถาม…' : 'รอ Mac ออนไลน์…'}</p>` : `<p class="err">ตอบไม่สำเร็จ: ${esc(r.error)} ลองส่งใหม่อีกครั้ง</p>`}</div></div>`).join('') ||
+    '<div class="empty">ยังไม่มีบทสนทนา ถามเรื่องผลแอด งบ หรือสาขาไหนก็ได้</div>';
+  if (box._h !== h) { box._h = h; box.innerHTML = h; if (end || first || iaSending) box.scrollTop = box.scrollHeight; }
+}
+$('#iaForm').onsubmit = async e => {
+  e.preventDefault(); const q = $('#iaQ').value.trim(); if (!q || iaSending) return;
+  iaSending = true; $('#iaSend').disabled = true; $('#iaErr').textContent = '';
+  try { iaChat = await api('aiChatAsk', q); $('#iaQ').value = ''; renderChat(); } catch (err) { $('#iaErr').textContent = err.message; }
+  iaSending = false; $('#iaSend').disabled = false; iaPoll();
+};
+$('#iaQ').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#iaForm').requestSubmit(); } };
+
 if (!window.CAD_API_URL) warn('ยังไม่ได้ตั้งค่า URL ของระบบหลังบ้านใน config.js (ดู README)');
 if (!store.get(PIN_KEY)) showGate();
 else {

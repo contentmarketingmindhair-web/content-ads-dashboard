@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""ตัวรับงาน "AI ช่วยคิดบรีฟ" บน Mac ฝ่ายการตลาด
+"""ตัวรับงาน AI (คิดบรีฟ บทวิเคราะห์เช้า และแชต) บน Mac ฝ่ายการตลาด
 
-ทุก 1 นาที (launchd) ถามหลังบ้านว่ามีงานคิดบรีฟไหม ถ้ามี ส่งให้ Codex CLI คิด แล้วส่งผลกลับ
+ทุก 1 นาที (launchd) ถามหลังบ้านว่ามีงานไหม ถ้ามี ส่งให้ Codex CLI คิด แล้วส่งผลกลับ
+- หลังตอบแชต จะเช็กคิวทุก 8 วินาทีต่ออีก 3 นาที คำถามต่อเนื่องจึงไม่ต้องรอรอบนาที
 - คีย์ AI_KEY เก็บใน Keychain (service: mindhair-cad-ai-key) ตั้งครั้งแรกด้วย: brief_worker.py --setup
 - URL หลังบ้านอ่านจาก config.js ของหน้าเว็บ (ไม่ใช่ความลับ)
 - Codex รันแบบอ่านอย่างเดียว (sandbox read-only) ไม่แตะไฟล์หรือ Meta และหลังบ้านตรวจผลซ้ำก่อนเก็บ
@@ -12,6 +13,7 @@ SITE = 'https://contentmarketingmindhair-web.github.io/content-ads-dashboard/con
 SERVICE = 'mindhair-cad-ai-key'
 HOME = os.path.expanduser('~/.mindhair')
 LOG = os.path.join(HOME, 'brief-worker.log')
+CHAT, CHAT_LINGER = 'CHAT', 180
 CODEX_CANDIDATES = ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
                     '/Applications/Codex.app/Contents/Resources/codex', '/opt/homebrew/bin/codex', '/usr/local/bin/codex']
 
@@ -100,6 +102,22 @@ def think(job, codex):
         return json.loads(m.group(0))
 
 
+def do_job(job):
+    t0 = time.time()
+    try:
+        codex = codex_bin()
+        if not codex:
+            raise RuntimeError('ไม่พบ Codex CLI บน Mac')
+        out = call('aiBriefDone', job['id'], think(job, codex), '')
+        log(f"{job['code']} เสร็จ {time.time() - t0:.0f} วิ {'' if out.get('ok') else out.get('error')}")
+    except Exception as e:  # noqa: BLE001
+        log(f"{job['code']} ไม่สำเร็จ: {e}")
+        try:
+            call('aiBriefDone', job['id'], None, str(e)[:300])
+        except Exception as e2:  # noqa: BLE001
+            log('ส่งผลกลับไม่ได้: ' + str(e2))
+
+
 def run_once():
     os.makedirs(HOME, exist_ok=True)
     lock = os.path.join(HOME, 'worker.lock')
@@ -112,24 +130,18 @@ def run_once():
     try:
         if not get_key():
             log('ยังไม่มีคีย์ ให้รัน brief_worker.py --setup'); return 1
-        jobs = call('aiBriefJobs') or []
-        if not jobs:
-            return 0
-        codex = codex_bin()
-        for job in jobs:
-            t0 = time.time()
-            try:
-                if not codex:
-                    raise RuntimeError('ไม่พบ Codex CLI บน Mac')
-                res = think(job, codex)
-                out = call('aiBriefDone', job['id'], res, '')
-                log(f"{job['code']} เสร็จ {time.time() - t0:.0f} วิ {'' if out.get('ok') else out.get('error')}")
-            except Exception as e:  # noqa: BLE001
-                log(f"{job['code']} ไม่สำเร็จ: {e}")
-                try:
-                    call('aiBriefDone', job['id'], None, str(e)[:300])
-                except Exception as e2:  # noqa: BLE001
-                    log('ส่งผลกลับไม่ได้: ' + str(e2))
+        until = 0
+        while True:
+            os.utime(lock)
+            jobs = call('aiBriefJobs') or []
+            for job in jobs:
+                os.utime(lock)
+                do_job(job)
+            if any(j['code'] == CHAT for j in jobs):
+                until = time.time() + CHAT_LINGER
+            if time.time() >= until:
+                break
+            time.sleep(8)
         return 0
     except Exception as e:  # noqa: BLE001
         log('ผิดพลาด: ' + str(e)); return 1

@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798092000">
+<link rel="stylesheet" href="style.css?v=1798177000">
 </head>
 <body>
 <header><div class="wrap">
@@ -15,6 +15,7 @@
     <a href="#dashboard" data-v="dashboard" data-teams="admin content ads exec">ภาพรวมรายเดือน</a>
     <a href="#content" data-v="content" data-teams="admin content">บันทึกคอนเทนต์</a>
     <a href="#ads" data-v="ads" data-teams="admin ads content">ทีมยิงแอด</a>
+    <a href="#ai" data-v="ai" data-teams="admin ads exec">วิเคราะห์ &amp; แชต AI</a>
     <a href="#report" data-v="report" data-teams="admin content ads exec">ผลแอดรายคอนเทนต์</a>
     <a href="#fresh" data-v="fresh" data-teams="admin content ads exec">คอนเทนต์ใหม่</a>
     <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
@@ -188,6 +189,42 @@
     <label class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="aSame" checked>รวมคอนเทนต์ที่รูปเหมือนกัน</label>
   </div>
   <div class="card panel"><div class="scroll"><table class="stack" id="aTbl"></table></div></div>
+</section>
+
+<!-- ===== วิเคราะห์แอดทุกเช้า + แชต AI ===== -->
+<section id="v-ai" hidden>
+  <div class="phead">
+    <div>
+      <h1 id="iaHead">วิเคราะห์แอดเช้านี้</h1>
+      <p class="sub" id="iaSub">กำลังโหลด…</p>
+    </div>
+    <div class="bar">
+      <label>รายงานวันที่<select id="iaDate"></select></label>
+      <a class="iajump" href="#iaChat" id="iaJump">คุยกับ AI ↓</a>
+      <button type="button" id="iaRe" hidden>วิเคราะห์ใหม่</button>
+    </div>
+  </div>
+  <div class="banner" id="iaWarn" hidden></div>
+  <div class="iagrid">
+    <div class="iamain">
+      <div class="kpis" id="iaKpis"></div>
+      <div class="card" id="iaOver"></div>
+      <div class="card panel">
+        <h2>วิเคราะห์รายสาขา</h2>
+        <p class="mute iahint">เทียบ 7 วันล่าสุดกับ 7 วันก่อนหน้า กดชื่อสาขาเพื่อดูบทวิเคราะห์</p>
+        <div class="scroll"><table class="stack" id="iaTbl"></table></div>
+      </div>
+      <p class="mute iahint">"ซื้อ" คือจำนวนซื้อที่กระดานแอดนับ รวมกระดาน A และ B · ยอดซื้อของ 1–3 วันล่าสุดยังเพิ่มได้อีก</p>
+    </div>
+    <aside class="card iachat" id="iaChat" aria-label="แชตกับ AI">
+      <h2>คุยกับ AI เรื่องยิงแอด</h2>
+      <p class="mute iahint" id="iaWorker"></p>
+      <div class="msgs" id="iaMsgs" role="log" aria-live="polite" tabindex="0"></div>
+      <div class="chips" id="iaSug"></div>
+      <form id="iaForm"><label for="iaQ" class="vh">คำถามถึง AI</label><textarea id="iaQ" rows="2" maxlength="1000" placeholder="เช่น สาขาไหนควรเพิ่มงบวันนี้"></textarea><button class="pri" id="iaSend">ส่ง</button></form>
+      <span class="err" id="iaErr" role="alert"></span>
+    </aside>
+  </div>
 </section>
 
 <!-- ===== Ad results ===== -->
@@ -367,6 +404,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798094000"></script>
+<script src="app.js?v=1798178000"></script>
 </body>
 </html>

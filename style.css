@@ -424,3 +424,37 @@ select.oown{font-size:12px;padding:2px 6px;min-height:28px;margin-top:4px;max-wi
 .launch ul{margin:6px 0;padding-left:18px}
 .launch .acts{margin-top:10px}
 .launch .ok{color:var(--ok);font-weight:600}
+
+/* วิเคราะห์แอดทุกเช้า + แชต AI */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.iagrid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr) 360px;align-items:start}
+.iamain{display:grid;gap:18px}
+.iahint{font-size:13px;margin:0}
+.iatext p,.msg p{margin:0 0 8px}.iatext ul,.msg ul{margin:0 0 8px;padding-inline-start:20px}
+#iaOver h3{font-size:15px;margin:12px 0 4px}#iaOver>p{margin:8px 0 0}
+.iado{margin:0;padding-inline-start:22px;display:grid;gap:6px}
+.sig{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;white-space:nowrap;background:var(--soft);color:var(--mute)}
+.sig.good{background:var(--ok-soft);color:var(--ok)}
+.sig.bad{background:color-mix(in srgb,light-dark(#b3261e,#ff8a80) 14%,transparent);color:light-dark(#b3261e,#ff8a80)}
+.iabr{border:0;background:none;padding:0;min-height:32px;font-weight:600;text-align:start;display:inline-flex;gap:8px;align-items:center}
+.iabr .caret{color:var(--mute);transition:transform .15s}.iabr[aria-expanded=true] .caret{transform:rotate(90deg)}
+.iabox{background:var(--soft);border-radius:12px;padding:12px 14px;font-size:14px;text-align:start}
+.iabox p{margin:0 0 6px}.iabox h4{margin:8px 0 2px;font-size:13px}.iabox ul{margin:0;padding-inline-start:18px;overflow-wrap:anywhere}
+.iacont{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:4px 18px}
+.iachat{position:sticky;top:calc(var(--hh,76px) + 12px);display:flex;flex-direction:column;gap:10px;height:calc(100dvh - var(--hh,76px) - 28px);min-height:420px;scroll-margin-top:12px}
+.iachat h2{margin:0}
+.msgs{flex:1 1 0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;overscroll-behavior:contain}
+.msg{max-width:92%;font-size:14px;overflow-wrap:anywhere}.msg small{display:block;color:var(--mute);font-size:12px;margin:0 4px 2px}
+.msg>div{padding:9px 12px 1px;border-radius:14px;background:var(--soft)}
+.msg.me{align-self:flex-end}.msg.me small{text-align:end}.msg.me>div{background:var(--acc-soft)}
+#iaForm{display:flex;gap:8px;align-items:flex-end}#iaForm textarea{min-height:52px;flex:1}
+#iaErr:empty{display:none}
+.iajump{display:none}
+@media(max-width:1000px){.iagrid{grid-template-columns:minmax(0,1fr)}.iachat{position:static;height:560px}.iajump{display:inline-flex;align-items:center;min-height:42px}}
+@media(max-width:600px){
+#iaTbl tr:not(.iadet){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px}
+#iaTbl tr:not(.iadet) td{display:block;text-align:start;padding:0}
+#iaTbl tr:not(.iadet) td::before{display:block;float:none;width:auto;margin:0;font-size:12px}
+#iaTbl tr:not(.iadet) td:nth-child(1){grid-column:span 2}#iaTbl tr:not(.iadet) td:nth-child(2){text-align:end}
+#iaTbl tr:not(.iadet) td:nth-child(-n+2)::before{display:none}
+#iaTbl .iadet td{display:block;padding:0}#iaTbl .iadet td::before{display:none}}
