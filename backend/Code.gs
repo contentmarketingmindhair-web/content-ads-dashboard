@@ -2233,7 +2233,8 @@ function aiBriefDone(id, result, err) {
 // ทุกเช้าราว 7 โมง (hourlyPosts) ระบบสรุปตัวเลขถึงเมื่อวาน (แท็บ AIReports) พร้อมสัญญาณรายสาขาที่คำนวณเอง แล้วลงคิวให้ Codex เขียนบทวิเคราะห์
 // ถ้า Mac ปิดอยู่ ทีมแอดยังเห็นตัวเลขและสัญญาณครบ ส่วนบทวิเคราะห์จะตามมาเมื่อ Mac เปิด
 // แชตใช้คิวเดียวกัน (AIJobs, code = CHAT) AI ตอบอย่างเดียว ไม่แตะแอดใน Meta
-const DAILY_HEAD = ['date', 'created_at', 'by', 'metrics'];
+// 1 ช่องของ Google Sheets เก็บได้ 50,000 ตัวอักษร ตัวเลขที่ยาวกว่านั้นแบ่งลง metrics2, metrics3
+const DAILY_HEAD = ['date', 'created_at', 'by', 'metrics', 'metrics2', 'metrics3'], DAILY_CELL = 45000;
 const CHAT_CODE = 'CHAT', DAILY_CODE = 'DAILY:';
 const CHAT_MAX_DAY = 80;   // คำถามรวมต่อวัน กันโควตา ChatGPT หมด
 // งบแอดต่อเดือน (บาท) แก้ได้ใน Script Properties ชื่อ MONTH_BUDGETS เช่น {"default":730000,"2026-12":750000}
@@ -2401,14 +2402,15 @@ function fillAdsets_(branches) {
 function reportsSheet_() {
   const ss = ss_();
   let s = ss.getSheetByName('AIReports');
-  if (!s) { s = ss.insertSheet('AIReports'); s.getRange(1, 1, 1, DAILY_HEAD.length).setValues([DAILY_HEAD]); s.setFrozenRows(1); s.getRange('A:D').setNumberFormat('@'); }
+  if (!s) { s = ss.insertSheet('AIReports'); s.getRange(1, 1, 1, DAILY_HEAD.length).setValues([DAILY_HEAD]); s.setFrozenRows(1); s.getRange('A:F').setNumberFormat('@'); }
+  if (s.getRange(1, DAILY_HEAD.length).getValue() !== DAILY_HEAD[DAILY_HEAD.length - 1]) s.getRange(1, 1, 1, DAILY_HEAD.length).setValues([DAILY_HEAD]);
   return s;
 }
 function reportDates_() {
   const s = reportsSheet_(), n = s.getLastRow() - 1;
   return n < 1 ? [] : s.getRange(2, 1, n, 1).getValues().map(function (r, i) { return { date: ymd_(r[0]), row: i + 2 }; });
 }
-function reportAt_(row) { return JSON.parse(reportsSheet_().getRange(row, DAILY_HEAD.indexOf('metrics') + 1).getValue()); }
+function reportAt_(row) { return JSON.parse(reportsSheet_().getRange(row, 4, 1, 3).getValues()[0].join('')); }
 function latestReport_(date) {
   const ds = reportDates_().filter(function (d) { return !date || d.date === date; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
   return ds.length ? reportAt_(ds[0].row) : null;
@@ -2424,7 +2426,13 @@ function dailyAnalysis() {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     const s = reportsSheet_(), old = reportDates_().filter(function (d) { return d.date === m.date; })[0];
-    const row = [m.date, now_(), CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', JSON.stringify(m)];
+    const row = [m.date, now_(), CURRENT_ ? CURRENT_.name : 'ตั้งเวลา'], json = JSON.stringify(m);
+    if (json.length > DAILY_CELL * 2.9) throw new Error('รายงานยาวเกินที่ชีตเก็บได้');
+    // ตัดที่ขอบ ," เสมอ ไม่ให้ผ่ากลางอีโมจิ
+    for (let i = 0, from = 0; i < 3; i++) {
+      const to = i < 2 && json.length - from > DAILY_CELL ? json.lastIndexOf(',"', from + DAILY_CELL) : json.length;
+      row.push(json.slice(from, to)); from = to;
+    }
     s.getRange(old ? old.row : s.getLastRow() + 1, 1, 1, row.length).setNumberFormat('@').setValues([row]);
     // งานที่ยังรออยู่จะอ่านตัวเลขชุดใหม่เอง ไม่ต้องลงคิวซ้ำ
     if (!aiJobRows_().some(function (j) { return str_(j.code) === code && j.status === 'รอ'; })) queueAdd_(code);
