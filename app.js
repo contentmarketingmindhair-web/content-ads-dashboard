@@ -896,7 +896,7 @@ function renderAds() {
     return head(g) + g.map(c => row(c, `agch${aOpen.has(k) ? '' : ' hide'}" data-p="${esc(k)}`)).join('');
   };
   const row = (c, cls) => { const a = agg(tot[c.code] || []); const b = c.brief || {};
-      const brief = c.pick ? `${esc(b.objective || '')}${b.budget ? ' · ฿' + fmt(b.budget) + '/วัน' : ''}${b.days ? ' · ' + fmt(b.days) + ' วัน' : ''}<br><small class="mute">${b.new_audience ? 'ให้ AI คิดกลุ่มใหม่' : esc(b.audience_name || 'ยังไม่เลือกกลุ่ม')}</small>` : '<span class="mute">–</span>';
+      const brief = c.pick ? `${esc(b.objective || '')}${b.budget ? ' · ฿' + fmt(b.budget) + '/วัน' : ''}${b.days ? ' · ' + fmt(b.days) + ' วัน' : ''}${(b.cta || 'ส่งข้อความ').startsWith('ส่งข้อความ') ? ' · ปุ่มส่งข้อความ' : ''}<br><small class="mute">${b.new_audience ? 'ให้ AI คิดกลุ่มใหม่' : esc(b.audience_name || 'ยังไม่เลือกกลุ่ม')}</small>` : '<span class="mute">–</span>';
       return `<tr class="${cls}"><td><span class="code">${esc(c.code)}</span><br><small class="mute">${dLabel(c.date)}</small></td>
       <td style="min-width:300px"><div class="withth">${thumb(c, 'sm')}<div><div class="clamp2">${rowLink(c)}</div><small class="mute">${esc(pname(c.page_id))}${c.product ? ' · ' + esc(c.product) : ''}</small>${c.note ? `<small class="clamp2">หมายเหตุ: ${esc(c.note)}</small>` : ''}</div></div></td>
       <td>${brief}</td>
@@ -931,7 +931,7 @@ function openBrief(code) {
   const p = pageMap()[c.page_id] || {}, b = c.brief || {}, isAds = D.me.team !== 'content';
   $('#bTitle').textContent = 'บรีฟยิงแอด ' + c.code; $('#bSub').textContent = c.title + ' · ' + pname(c.page_id);
   $('#bPick').checked = c.pick; $('#bObj').value = b.objective || 'ทักแชต'; $('#bBudget').value = b.budget || ''; $('#bDays').value = b.days || '';
-  $('#bPlace').value = b.placement || 'อัตโนมัติ (Advantage+)'; $('#bNote').value = b.note || '';
+  $('#bPlace').value = b.placement || 'อัตโนมัติ (Advantage+)'; $('#bCta').value = b.cta || 'ส่งข้อความ (Messenger)'; $('#bNote').value = b.note || '';
   const auds = D.audiences.filter(a => a.ad_account_id === p.ad_account_id);
   $('#bAud').innerHTML = `<option value="">${auds.length ? '— เลือกกลุ่มเป้าหมาย —' : '— ยังไม่มีรายชื่อกลุ่ม (ระบบจะดึงจาก Meta) —'}</option>` + auds.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
   $('#bAud').value = b.audience_id || '';
@@ -946,7 +946,7 @@ $('#bForm').addEventListener('submit', async e => {
   e.preventDefault(); const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
   const isAds = D.me.team !== 'content';
   const audSel = $('#bAud').selectedOptions[0];
-  const patch = {pick: $('#bPick').checked, brief: {objective: $('#bObj').value, budget: num($('#bBudget').value), days: num($('#bDays').value), placement: $('#bPlace').value,
+  const patch = {pick: $('#bPick').checked, brief: {objective: $('#bObj').value, budget: num($('#bBudget').value), days: num($('#bDays').value), placement: $('#bPlace').value, cta: $('#bCta').value,
     audience_id: $('#bNewAud').checked ? '' : $('#bAud').value, audience_name: $('#bNewAud').checked || !$('#bAud').value ? '' : audSel.textContent,
     new_audience: $('#bNewAud').checked, audience_note: $('#bAudNote').value.trim(), note: $('#bNote').value.trim()}};
   if (patch.pick && !patch.brief.new_audience && !patch.brief.audience_id && !patch.brief.note) { $('#bMsg').textContent = 'เลือกกลุ่มเป้าหมายที่มีอยู่ หรือติ๊กให้ AI คิดกลุ่มใหม่ หรือเขียนกลุ่มที่ต้องการในคำสั่งเพิ่มเติม'; return; }
