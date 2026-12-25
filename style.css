@@ -415,3 +415,12 @@ select.oown{font-size:12px;padding:2px 6px;min-height:28px;margin-top:4px;max-wi
 .claimnote ul{margin:0 0 4px;padding-left:20px}
 .claimnote li{font-weight:600}
 .claimnote small{color:var(--mute);display:block;margin-bottom:8px}
+
+.aibar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:4px 0 8px}
+.aibar .mute{font-size:13px;flex:1 1 200px}
+.aibox{background:var(--soft);border-left:3px solid var(--acc);border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:8px}
+.launch{background:var(--soft);border-radius:12px;padding:12px 14px;margin-top:10px;font-size:14px}
+.launch h4{margin:0 0 6px;font-size:15px}
+.launch ul{margin:6px 0;padding-left:18px}
+.launch .acts{margin-top:10px}
+.launch .ok{color:var(--ok);font-weight:600}

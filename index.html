@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798091000">
+<link rel="stylesheet" href="style.css?v=1798092000">
 </head>
 <body>
 <header><div class="wrap">
@@ -316,6 +316,8 @@
   <h3 id="bTitle">บรีฟยิงแอด</h3>
   <span class="mute" id="bSub"></span>
   <label class="chk"><input type="checkbox" id="bPick"> เลือกคอนเทนต์นี้ไปยิงแอด</label>
+  <div class="aibar"><button type="button" id="bAiGo">AI ช่วยคิดบรีฟ</button><span class="mute">AI เลือกกลุ่ม งบ และจำนวนวันจากผลแอดเก่าของสาขา ตรวจแล้วกดบันทึกเอง</span></div>
+  <div class="aibox" id="bAiBox" hidden></div>
   <div class="two">
     <label>เป้าหมาย<select id="bObj"><option>ทักแชต</option><option>จองผ่านแชต</option><option>การมีส่วนร่วม</option><option>เข้าถึงคนในพื้นที่</option></select></label>
     <label>งบต่อวัน (บาท)<input type="number" min="0" step="1" id="bBudget" inputmode="numeric"></label>
@@ -342,9 +344,11 @@
   </details>
   <div class="acts">
     <button type="button" id="bClose">ปิด</button>
+    <button type="button" id="bLaunch" hidden>ยิงแอด (หยุดไว้)</button>
     <button class="pri" id="bSave">บันทึก</button>
   </div>
   <span class="err" id="bMsg" role="status"></span>
+  <div class="launch" id="bLaunchBox" hidden></div>
 </form></dialog>
 
 <dialog id="kDlg"><form method="dialog" id="kForm">
@@ -362,6 +366,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798091000"></script>
+<script src="app.js?v=1798092000"></script>
 </body>
 </html>

@@ -1871,6 +1871,255 @@ function saveHashes(list) {
 }
 
 // ---------------- API ----------------
+// ---------------- ยิงแอดจากเว็บ (สร้างทุกอย่างแบบหยุดไว้ PAUSED คนเปิดเอง) ----------------
+const MAX_DAILY_BUDGET = 1000;  // บาท/วัน ต่อชุดโฆษณา ห้ามเกิน (กฎ AGENTS.md)
+const CTA_NONE = 'ไม่ใส่ปุ่ม (ตามโพสต์เดิม)';
+function graphPost_(path, params, token) {
+  const payload = {};
+  Object.keys(params || {}).forEach(function (k) {
+    const v = params[k];
+    if (v === undefined || v === null) return;
+    payload[k] = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  });
+  // ไม่ลองใหม่อัตโนมัติ: การสร้างซ้ำจะได้แคมเปญ/แอดซ้ำ
+  const res = UrlFetchApp.fetch('https://graph.facebook.com/' + GRAPH_VERSION + '/' + path, {
+    method: 'post', payload: payload, headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true
+  });
+  let body = null;
+  try { body = JSON.parse(res.getContentText() || '{}'); } catch (e) {}
+  if (!body) throw new Error('Meta ไม่ตอบกลับ (HTTP ' + res.getResponseCode() + ')');
+  if (body.error) {
+    const er = body.error, msg = er.error_user_msg || er.message;
+    if (er.code === 200 || er.code === 10 || /permission/i.test(er.message || '')) {
+      throw new Error('Meta ไม่ให้สิทธิ์สร้างแอด: โทเคนระบบต้องมีสิทธิ์ ads_management และบัญชีโฆษณานี้ (' + msg + ')');
+    }
+    throw new Error('Meta: ' + msg);
+  }
+  return body;
+}
+function tokenForAccount_(acc) {
+  const toks = tokens_();
+  for (let i = 0; i < toks.length; i++) {
+    try { graph_('act_' + acc, { fields: 'id' }, toks[i]); return toks[i]; } catch (e) {}
+  }
+  throw new Error('ไม่มีโทเคนที่เข้าบัญชีโฆษณา ' + acc + ' ได้');
+}
+// เตรียมแผนยิง: ตรวจกฎทั้งหมดก่อนแตะ Meta คืนรายการคอนเทนต์ + ค่าที่ใช้ทั้งชุด
+function launchPlan_(code) {
+  const all = rows_('Contents').map(contentOut_);
+  const c = all.filter(function (x) { return x.code === str_(code); })[0];
+  if (!c) throw new Error('ไม่พบคอนเทนต์ ' + code);
+  const grp = str_(c.brief.group);
+  let items = grp ? all.filter(function (x) { return x.pick && x.status === 'เลือกยิงแล้ว' && str_(x.brief.group) === grp; }) : [c];
+  if (items.indexOf(c) < 0) items.push(c);
+  const pages = {}; pages_().forEach(function (p) { pages[p.page_id] = p; });
+  const accOf = function (x) { const p = pages[x.page_id]; return p ? p.ad_account_id : ''; };
+  const acc = accOf(c);
+  if (!acc) throw new Error(c.code + ': สาขานี้ยังไม่มีบัญชีโฆษณาในแท็บ Pages');
+  const other = items.filter(function (x) { return accOf(x) !== acc; });
+  if (other.length) throw new Error('คอนเทนต์ในชุด "' + grp + '" อยู่คนละบัญชีโฆษณา (' + other.map(function (x) { return x.code; }).join(', ') + ') แยกชุดก่อน');
+  const KEYS = ['objective', 'budget', 'days', 'audience_id', 'placement', 'cta'];
+  const b = c.brief;
+  items.forEach(function (x) {
+    KEYS.forEach(function (k) {
+      if (String(x.brief[k] || '') !== String(b[k] || '')) throw new Error('ชุด "' + grp + '": ' + x.code + ' ตั้ง ' + k + ' ไม่ตรงกับ ' + c.code + ' ให้แก้บรีฟให้ตรงกันก่อน');
+    });
+    if (!x.post_id) throw new Error(x.code + ': ยังไม่มี Post ID ยิงจากโพสต์เดิมไม่ได้');
+    if (!x.pick) throw new Error(x.code + ': ยังไม่ได้ติ๊กเลือกยิง');
+  });
+  const budget = num_(b.budget), days = Math.round(num_(b.days));
+  if (!budget) throw new Error('บรีฟยังไม่ระบุงบต่อวัน');
+  if (budget > MAX_DAILY_BUDGET) throw new Error('งบต่อวันเกิน ' + MAX_DAILY_BUDGET + ' บาท');
+  if (!days || days < 1 || days > 90) throw new Error('จำนวนวันต้องอยู่ระหว่าง 1–90');
+  if (b.new_audience && !b.audience_id) throw new Error('บรีฟติ๊กให้คิดกลุ่มใหม่ ต้องให้คนอนุมัติกลุ่มก่อน ยิงจากเว็บได้เฉพาะกลุ่มที่มีอยู่');
+  if (!b.audience_id) throw new Error('บรีฟยังไม่เลือกกลุ่มเป้าหมาย');
+  const aud = rows_('Audiences').filter(function (a) { return str_(a.id) === str_(b.audience_id) && str_(a.ad_account_id).replace(/^act_/, '') === acc; })[0];
+  if (!aud) throw new Error('ไม่พบกลุ่มเป้าหมาย ' + b.audience_id + ' ในบัญชีโฆษณาของสาขา (ลองกด "ดึงจาก Meta" ใหม่)');
+  return { c: c, items: items, group: grp, acc: acc, page: pages[c.page_id], budget: budget, days: days, brief: b, aud: aud };
+}
+function launchTargeting_(plan, token) {
+  let t;
+  if (str_(plan.aud.kind) === 'saved') {
+    const s = graph_(str_(plan.aud.id), { fields: 'targeting' }, token);
+    t = (s && s.targeting) || {};
+  } else {
+    t = { custom_audiences: [{ id: str_(plan.aud.id) }], geo_locations: { countries: ['TH'] } };
+  }
+  if (!t.geo_locations) t.geo_locations = { countries: ['TH'] };
+  const pl = str_(plan.brief.placement);
+  if (pl === 'Facebook อย่างเดียว') { t.publisher_platforms = ['facebook']; delete t.instagram_positions; }
+  else if (pl === 'Facebook + Instagram') t.publisher_platforms = ['facebook', 'instagram'];
+  return t;
+}
+/** ยิงแอดจากบรีฟ: 1 แคมเปญ + 1 ชุดโฆษณา + 1 แอดต่อคอนเทนต์ (ชุดเดียวกันถ้ามีชื่อกลุ่ม) ทั้งหมดหยุดไว้
+ *  opt.check = true ตรวจอย่างเดียว (กฎ + สิทธิ์ + กลุ่มเป้าหมาย + โพสต์) ไม่สร้างอะไร */
+function launchAds(code, opt) {
+  opt = opt || {};
+  const plan = launchPlan_(code), b = plan.brief;
+  const props = PropertiesService.getScriptProperties();
+  const pkey = 'LAUNCH_' + Utilities.base64EncodeWebSafe(plan.acc + '|' + (plan.group || plan.c.code)).slice(0, 80);
+  const resume = JSON.parse(props.getProperty(pkey) || '{}').adset_id;
+  // คอนเทนต์ที่มี Ad ID แล้ว: ข้ามได้เฉพาะตอนยิงต่อจากรอบที่ค้าง ไม่งั้นหยุด (กันยิงซ้ำ)
+  const had = plan.items.filter(function (x) { return x.ad_ids; });
+  if (had.length && !resume) throw new Error(had.map(function (x) { return x.code + ' มี Ad ID อยู่แล้ว (' + x.ad_ids + ')'; }).join(', ') + ' ไม่สร้างซ้ำ');
+  plan.items = plan.items.filter(function (x) { return !x.ad_ids; });
+  if (!plan.items.length) throw new Error('คอนเทนต์ชุดนี้ยิงไปแล้วทุกตัว');
+  const token = tokenForAccount_(plan.acc);
+  const targeting = launchTargeting_(plan, token);
+  const msgr = str_(b.cta) !== CTA_NONE;
+  const aware = /เข้าถึง/.test(str_(b.objective));
+  const label = plan.group || (plan.c.code + ' | ' + (str_(b.objective) || 'ทักแชต') + ' | ' + str_(b.audience_name || plan.aud.name, 60));
+  const camp = {
+    name: label, objective: msgr || !aware ? 'OUTCOME_ENGAGEMENT' : 'OUTCOME_AWARENESS', status: 'PAUSED',
+    special_ad_categories: [], is_adset_budget_sharing_enabled: false
+  };
+  const end = new Date(Date.now() + plan.days * 86400000);
+  const adset = {
+    name: label, status: 'PAUSED', daily_budget: Math.round(plan.budget * 100), billing_event: 'IMPRESSIONS',
+    bid_strategy: 'LOWEST_COST_WITHOUT_CAP', end_time: Utilities.formatDate(end, 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ssZ"),
+    targeting: targeting, promoted_object: { page_id: plan.page.page_id }
+  };
+  if (msgr) { adset.destination_type = 'MESSENGER'; adset.optimization_goal = 'CONVERSATIONS'; }
+  else if (aware) adset.optimization_goal = 'REACH';
+  else { adset.destination_type = 'ON_POST'; adset.optimization_goal = 'POST_ENGAGEMENT'; }
+  const adName = function (x) { return x.code + ' | ' + (str_(b.objective) || 'ทักแชต') + ' | ' + str_(b.audience_name || plan.aud.name, 60); };
+  const summary = {
+    branch: plan.page.short, ad_account_id: plan.acc, campaign: label, budget: plan.budget, days: plan.days,
+    audience: str_(plan.aud.name), placement: str_(b.placement) || 'อัตโนมัติ (Advantage+)', button: msgr ? 'ส่งข้อความ' : 'ไม่มีปุ่ม',
+    ads: plan.items.map(function (x) { return { code: x.code, name: adName(x), post_id: x.post_id }; })
+  };
+  // ตรวจว่าโพสต์ยังอยู่และโทเคนเห็นโพสต์
+  plan.items.forEach(function (x) { graph_(x.post_id, { fields: 'id' }, token); });
+  if (opt.check) {
+    graphPost_('act_' + plan.acc + '/campaigns', Object.assign({ execution_options: ['validate_only'] }, camp), token);
+    summary.checked = true;
+    return summary;
+  }
+  // กันกดซ้ำ/สร้างค้างครึ่งทาง: จำแคมเปญ/ชุดที่สร้างแล้วไว้ใช้ต่อรอบหน้า
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  let st;
+  try {
+    st = JSON.parse(props.getProperty(pkey) || '{}');
+    if (st.busy && Date.now() - st.busy < 300000) throw new Error('กำลังสร้างแอดชุดนี้อยู่ รอสักครู่');
+    st.busy = Date.now(); props.setProperty(pkey, JSON.stringify(st));
+  } finally { lock.releaseLock(); }
+  const created = [];
+  try {
+    if (!st.campaign_id) { st.campaign_id = graphPost_('act_' + plan.acc + '/campaigns', camp, token).id; props.setProperty(pkey, JSON.stringify(st)); }
+    if (!st.adset_id) { adset.campaign_id = st.campaign_id; st.adset_id = graphPost_('act_' + plan.acc + '/adsets', adset, token).id; props.setProperty(pkey, JSON.stringify(st)); }
+    plan.items.forEach(function (x) {
+      const cr = { name: adName(x), object_story_id: x.post_id };
+      if (msgr) cr.call_to_action = { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER' } };
+      const crId = graphPost_('act_' + plan.acc + '/adcreatives', cr, token).id;
+      const adId = graphPost_('act_' + plan.acc + '/ads', { name: adName(x), adset_id: st.adset_id, creative: { creative_id: crId }, status: 'PAUSED' }, token).id;
+      updateAd(x.code, { ad_ids: adId });
+      created.push({ code: x.code, ad_id: adId });
+    });
+    props.deleteProperty(pkey);
+  } catch (e) {
+    delete st.busy; props.setProperty(pkey, JSON.stringify(st));
+    log_(CURRENT_ ? CURRENT_.name : 'AI', 'ยิงแอดจากเว็บไม่สำเร็จ', (plan.group || plan.c.code) + ' ' + e.message);
+    const done = created.length ? ' (สร้างแล้ว: ' + created.map(function (x) { return x.code; }).join(', ') + ')' : '';
+    throw new Error(e.message + done + ' กดยิงใหม่ได้ ระบบใช้แคมเปญที่สร้างไว้ต่อ ไม่สร้างซ้ำ');
+  }
+  summary.campaign_id = st.campaign_id; summary.adset_id = st.adset_id; summary.created = created;
+  summary.manager_url = 'https://adsmanager.facebook.com/adsmanager/manage/ads?act=' + plan.acc + '&selected_campaign_ids=' + st.campaign_id;
+  log_(CURRENT_ ? CURRENT_.name : 'AI', 'ยิงแอดจากเว็บ (หยุดไว้)', JSON.stringify({ campaign: st.campaign_id, ads: created }).slice(0, 400));
+  return summary;
+}
+
+// ---------------- AI ช่วยคิดบรีฟ (Claude API) ----------------
+// ใส่คีย์ใน Script Properties ชื่อ ANTHROPIC_API_KEY (ห้ามใส่ในโค้ดหรือแชต)
+const AI_MODEL = 'claude-opus-5-6';
+const BRIEF_OBJECTIVES = ['ทักแชต', 'จองผ่านแชต', 'การมีส่วนร่วม', 'เข้าถึงคนในพื้นที่'];
+const BRIEF_PLACEMENTS = ['อัตโนมัติ (Advantage+)', 'Facebook อย่างเดียว', 'Facebook + Instagram'];
+const BRIEF_CTAS = ['ส่งข้อความ (Messenger)', CTA_NONE];
+function aiSuggestBrief(code) {
+  const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('ยังไม่ได้ใส่คีย์ Claude API: หัวหน้าฝ่ายการตลาดต้องเพิ่ม ANTHROPIC_API_KEY ใน Script Properties ก่อน');
+  const all = rows_('Contents').map(contentOut_);
+  const c = all.filter(function (x) { return x.code === str_(code); })[0];
+  if (!c) throw new Error('ไม่พบคอนเทนต์ ' + code);
+  const page = pages_().filter(function (p) { return p.page_id === c.page_id; })[0] || {};
+  const acc = page.ad_account_id || '';
+  const auds = rows_('Audiences').filter(function (a) { return str_(a.ad_account_id).replace(/^act_/, '') === acc; })
+    .map(function (a) { return { id: str_(a.id), name: str_(a.name), kind: str_(a.kind) }; }).slice(0, 150);
+  if (!auds.length) throw new Error('สาขานี้ยังไม่มีกลุ่มเป้าหมายในระบบ ให้กด "ดึงจาก Meta" ก่อน');
+  // ผลแอด 90 วันของสาขานี้ รวมต่อคอนเทนต์ พร้อมบรีฟที่ใช้ (ไม่มีข้อมูลลูกค้า)
+  const since = Utilities.formatDate(new Date(Date.now() - 90 * 86400000), 'Asia/Bangkok', 'yyyy-MM-dd');
+  const byCode = {}; all.forEach(function (x) { byCode[x.code] = x; });
+  const agg = {};
+  rows_('AdStats').forEach(function (s) {
+    if (str_(s.page_id) !== c.page_id || str_(s.date) < since || !str_(s.code)) return;
+    const k = str_(s.code), o = agg[k] = agg[k] || { code: k, spend: 0, msgs: 0, bookings: 0 };
+    o.spend += num_(s.spend); o.msgs += num_(s.msgs); o.bookings += num_(s.bookings);
+  });
+  const past = Object.keys(agg).map(function (k) {
+    const o = agg[k], x = byCode[k] || { brief: {} }, bb = x.brief || {};
+    return { code: k, type: x.type, title: str_(x.title, 120), spend: Math.round(o.spend), msgs: o.msgs, bookings: o.bookings,
+      objective: bb.objective, budget: bb.budget, days: bb.days, audience: bb.audience_name, placement: bb.placement };
+  }).filter(function (o) { return o.spend > 0; }).sort(function (a, b) { return b.spend - a.spend; }).slice(0, 40);
+  const schema = {
+    type: 'object', additionalProperties: false,
+    required: ['objective', 'budget', 'days', 'audience_id', 'placement', 'cta', 'reason'],
+    properties: {
+      objective: { type: 'string', enum: BRIEF_OBJECTIVES },
+      budget: { type: 'integer', description: 'บาทต่อวัน 100 ถึง 1000' },
+      days: { type: 'integer', description: '1 ถึง 30' },
+      audience_id: { type: 'string', enum: auds.map(function (a) { return a.id; }) },
+      placement: { type: 'string', enum: BRIEF_PLACEMENTS },
+      cta: { type: 'string', enum: BRIEF_CTAS },
+      reason: { type: 'string', description: 'เหตุผลสั้นๆ ภาษาไทย 2-3 ประโยค อ้างอิงตัวเลขผลแอดเก่าที่ใช้ตัดสินใจ' }
+    }
+  };
+  const system = 'คุณเป็นผู้ช่วยทีมยิงแอด Facebook ของร้านทำผม MINDHAIR (หลายสาขาในไทย) ' +
+    'เป้าหมายหลักคือให้ลูกค้าทักแชตและจองคิว (ยอดจองนับจากคำสั่งซื้อ 1 บาท = 1 คน) ' +
+    'เสนอบรีฟยิงแอดสำหรับคอนเทนต์ที่ให้มา โดยเลือกกลุ่มเป้าหมายจากรายการที่มีอยู่เท่านั้น ' +
+    'ดูผลแอดเก่าของสาขาเดียวกัน (ค่าใช้จ่าย จำนวนทักแชต จำนวนจอง) เพื่อเลือกกลุ่ม งบ และจำนวนวันที่คุ้มที่สุด ' +
+    'งบต่อวันห้ามเกิน 1000 บาท ถ้าข้อมูลเก่าน้อย ให้เริ่มงบต่ำ (200-300 บาท/วัน) 5-7 วัน ' +
+    'ปกติให้ใส่ปุ่มส่งข้อความ เพราะลูกค้าจองผ่านแชต';
+  const user = JSON.stringify({
+    content: { code: c.code, branch: page.short, type: c.type, title: c.title, product: c.product, note: c.note, current_brief: c.brief },
+    audiences: auds, past_ads_90d: past
+  });
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-beta': 'server-side-fallback-2026-07-01' },
+    payload: JSON.stringify({
+      model: AI_MODEL, max_tokens: 16000, fallbacks: 'default',
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: schema } },
+      system: system,
+      messages: [{ role: 'user', content: user }]
+    })
+  });
+  let body = null;
+  try { body = JSON.parse(res.getContentText() || '{}'); } catch (e) {}
+  if (!body) throw new Error('Claude API ไม่ตอบกลับ (HTTP ' + res.getResponseCode() + ')');
+  if (body.error) {
+    const t = body.error.type;
+    if (t === 'authentication_error') throw new Error('คีย์ Claude API ไม่ถูกต้อง ให้หัวหน้าฝ่ายการตลาดตรวจ ANTHROPIC_API_KEY');
+    if (t === 'rate_limit_error' || t === 'overloaded_error') throw new Error('Claude API ไม่ว่าง ลองกดใหม่อีกครั้ง');
+    throw new Error('Claude API: ' + body.error.message);
+  }
+  if (body.stop_reason === 'refusal') throw new Error('AI ไม่ตอบคำขอนี้ ให้กรอกบรีฟเอง');
+  if (body.stop_reason !== 'end_turn') throw new Error('AI ตอบไม่ครบ (' + body.stop_reason + ') ลองกดใหม่');
+  const txt = (body.content || []).filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');
+  let s;
+  try { s = JSON.parse(txt); } catch (e) { throw new Error('AI ตอบรูปแบบผิด ลองกดใหม่'); }
+  const aud = auds.filter(function (a) { return a.id === s.audience_id; })[0];
+  if (!aud) throw new Error('AI เลือกกลุ่มเป้าหมายที่ไม่มีในบัญชี ลองกดใหม่');
+  return {
+    objective: BRIEF_OBJECTIVES.indexOf(s.objective) >= 0 ? s.objective : 'ทักแชต',
+    budget: Math.max(100, Math.min(MAX_DAILY_BUDGET, Math.round(num_(s.budget)))),
+    days: Math.max(1, Math.min(30, Math.round(num_(s.days)))),
+    audience_id: aud.id, audience_name: aud.name,
+    placement: BRIEF_PLACEMENTS.indexOf(s.placement) >= 0 ? s.placement : BRIEF_PLACEMENTS[0],
+    cta: BRIEF_CTAS.indexOf(s.cta) >= 0 ? s.cta : BRIEF_CTAS[0],
+    reason: str_(s.reason, 800), past_count: past.length
+  };
+}
+
 const API_ = {
   me:             { teams: null, fn: function () { return CURRENT_; } },
   bootstrap:      { teams: null, fn: bootstrap },
@@ -1889,6 +2138,8 @@ const API_ = {
                       // ทีมคอนเทนต์ติ๊กเลือก/ใส่บรีฟได้ แต่แก้ Ad ID/สถานะไม่ได้
                       if (CURRENT_.team === 'content') { patch = { pick: patch.pick, brief: patch.brief }; if (patch.pick === undefined) delete patch.pick; if (patch.brief === undefined) delete patch.brief; }
                       return updateAd(code, patch); } },
+  launchAds:      { teams: ['ads'], fn: function (code, opt) { return launchAds(code, opt); } },
+  aiSuggestBrief: { teams: ['content', 'ads'], fn: aiSuggestBrief },
   saveManualStat: { teams: ['ads'], fn: saveManualStat },
   importStats:    { teams: ['ads'], fn: importStats },
   importLeads:    { teams: null, fn: importLeads },
@@ -1948,7 +2199,7 @@ function doPost(e) {
 // คำสั่งอ่านอย่างเดียวที่ช้า (อ่านชีตทั้งแผ่น) เก็บผลไว้ในแคช 6 ชม. ใช้ซ้ำจนกว่าข้อมูลจะเปลี่ยน
 // ทุกคำสั่งที่เขียนข้อมูล, รอบดึงข้อมูลอัตโนมัติ และการแก้ชีตเอง (onEdit) จะเปลี่ยนเลขเวอร์ชัน แคชเก่าจึงไม่ถูกใช้อีก
 const CACHED_API_ = ['bootstrap', 'leadCases', 'adReport'];
-const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'scheduledPostsLast', 'claimImage'];
+const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'scheduledPostsLast', 'claimImage', 'aiSuggestBrief'];
 function dataVer_() { return PropertiesService.getScriptProperties().getProperty('DATA_VER') || '0'; }
 function bumpVer_() { try { PropertiesService.getScriptProperties().setProperty('DATA_VER', String(Date.now())); } catch (e) {} }
 function onEdit() { bumpVer_(); }
