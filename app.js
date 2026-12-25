@@ -1576,6 +1576,17 @@ function renderAll() {
 
 /* ---------------- วิเคราะห์แอดทุกเช้า + แชตกับ AI ---------------- */
 let IA = null, iaChat = null, iaTimer = 0, iaOpen = null, iaSending = false;
+/* ผล 7 วันแยกขั้น Funnel (รายงานเก่าไม่มีข้อมูลนี้) */
+const IA_STG = {'ตัวเปิด': 'หาลูกค้าใหม่', 'ตัวรี': 'ยิงซ้ำคนที่เคยทักหรือเคยเห็นร้าน', 'รับรู้': 'ให้คนเห็นร้าน ไม่วัดด้วยยอดซื้อ', 'ไม่ระบุขั้น': 'ระบบแยกไม่ได้ ให้ทีมดูเอง'};
+const iaStages = t => {
+  const s = t.stages_d7 || {}, k = Object.keys(IA_STG).filter(x => s[x]);
+  return k.length ? `<h3>ผล 7 วันตามขั้น</h3><ul class="iastg">${k.map(x => `<li><b>${x}</b> <span class="mute">${IA_STG[x]}</span><br>${baht(s[x].spend)} (${fmt(Math.round(s[x].spend / t.d7.spend * 100))}%)${x === 'รับรู้' ? '' : ` · ${fmt(s[x].msgs)} ทัก (${baht(s[x].cpm)}/ทัก) · ${fmt(s[x].buys)} ซื้อ (${baht(s[x].cpb)}/ซื้อ)`}</li>`).join('')}</ul>` : '';
+};
+const iaBrStages = x => {
+  const s = x.stages_d7 || {}, k = Object.keys(IA_STG).filter(n => s[n]);
+  return (k.length ? `<p class="mute">ตามขั้น: ${k.map(n => `${n} ${baht(s[n].spend)}${n === 'รับรู้' ? '' : ` ได้ ${fmt(s[n].buys)} ซื้อ`}`).join(' · ')}</p>` : '') +
+    (x.aware_d7 || []).map(c => `<p class="mute">รับรู้ กระดาน ${esc(c.board)} "${esc(c.name)}" ${baht(c.spend)} · เข้าถึง ${fmt(c.reach)} คน · เห็นเฉลี่ย ${esc(c.freq)} ครั้ง${c.per1000 ? ` · ${baht(c.per1000)}/1,000 คน` : ''}</p>`).join('');
+};
 const iaTag = t => `<span class="sig ${({'ต้องแก้': 'bad', 'เพิ่มงบได้': 'good'})[t] || ''}">${esc(t)}</span>`;
 const iaChg = (c, p, b) => chg(c, p, b).replace(' จากเดือนก่อน', '');
 const iaPct = n => n == null ? '–' : n.toLocaleString('th-TH', {maximumFractionDigits: 1}) + '%';
@@ -1640,10 +1651,11 @@ function renderDaily() {
   $('#iaOver').hidden = false;
   $('#iaOver').innerHTML = '<h2>ภาพรวมทุกสาขา</h2>' + (ai ? `<div class="iatext">${iaText(ai.overview)}</div>${ai.priorities.length ? `<h3>ควรทำวันนี้</h3><ol class="iado">${ai.priorities.map(p => `<li><b>${esc(p.branch)}</b> ${iaIn(p.action)}</li>`).join('')}</ol>` : ''}` :
     `<p>ต้องแก้ ${m.branches.filter(x => x.signal.tag === 'ต้องแก้').length} สาขา · เพิ่มงบได้ ${m.branches.filter(x => x.signal.tag === 'เพิ่มงบได้').length} สาขา จากกฎที่ระบบคำนวณ</p>`) +
+    iaStages(m.total) +
     (st ? `<p class="mute" role="status">${esc(st)}</p>` : ai ? `<p class="mute iahint">AI เขียนเมื่อ ${esc(IA.done_at)} ตรวจกับตัวเลขก่อนปรับงบจริง</p>` : '');
   const byB = Object.fromEntries((ai ? ai.branches : []).map(x => [x.branch, x]));
   if (!iaOpen) iaOpen = new Set(m.branches.filter(x => x.signal.tag === 'ต้องแก้').slice(0, innerWidth > 600 ? 3 : 0).map(x => x.branch));
-  const cont = (h, l) => l.length ? `<div><h4>${h}</h4><ul>${l.map(c => `<li>${c.code ? `<span class="code">${esc(c.code)}</span> ` : ''}${/^https:\/\//.test(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)} <span class="mute">${c.sets && c.sets.length ? `ชุดโฆษณา ${['A', 'B'].map(b => { const l = c.sets.filter(x => x.board === b); return l.length ? `กระดาน ${b} ${l.map(x => iaCp(x.id)).join(' ')}` : ''; }).filter(Boolean).join(' ')}${c.more_sets ? ` และอีก ${c.more_sets} ชุด` : ''} · ` : c.ad && c.ad !== c.title ? `แอด "${esc(c.ad)}" · ` : ''}${c.off ? 'ปิดอยู่ · ' : c.last && c.last < m.end ? `หยุดใช้เงินตั้งแต่ ${rDay(c.last)} · ` : ''}${baht(c.spend)} · ${fmt(c.msgs)} ทัก · ${fmt(c.buys)} ซื้อ</span></li>`).join('')}</ul></div>` : '';
+  const cont = (h, l) => l.length ? `<div><h4>${h}</h4><ul>${l.map(c => `<li>${c.code ? `<span class="code">${esc(c.code)}</span> ` : ''}${/^https:\/\//.test(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : esc(c.title)} <span class="mute">${c.stage ? esc(c.stage) + ' · ' : ''}${c.sets && c.sets.length ? `ชุดโฆษณา ${['A', 'B'].map(b => { const l = c.sets.filter(x => x.board === b); return l.length ? `กระดาน ${b} ${l.map(x => iaCp(x.id)).join(' ')}` : ''; }).filter(Boolean).join(' ')}${c.more_sets ? ` และอีก ${c.more_sets} ชุด` : ''} · ` : c.ad && c.ad !== c.title ? `แอด "${esc(c.ad)}" · ` : ''}${c.off ? 'ปิดอยู่ · ' : c.last && c.last < m.end ? `หยุดใช้เงินตั้งแต่ ${rDay(c.last)} · ` : ''}${baht(c.spend)} · ${fmt(c.msgs)} ทัก · ${fmt(c.buys)} ซื้อ</span></li>`).join('')}</ul></div>` : '';
   const bd = (n, x) => x.spend ? `กระดาน ${n} ${baht(x.spend)} ได้ ${fmt(x.buys)} ซื้อ${x.cpb ? ` (${baht(x.cpb)}/ซื้อ)` : ''}` : '';
   $('#iaTbl').innerHTML = `<thead><tr><th>สาขา</th><th>สัญญาณสาขา 7 วัน</th><th class="n">เมื่อวาน</th><th class="n">ค่าแอด 7 วัน</th><th class="n">ซื้อ 7 วัน</th><th class="n">ต้นทุน/ซื้อ</th><th class="n">ต้นทุน/ทัก</th><th class="n">ทักแล้วซื้อ</th></tr></thead><tbody>` +
     m.branches.map((x, i) => {
@@ -1655,6 +1667,7 @@ function renderDaily() {
         ${a ? `<p>${iaIn(a.analysis)}</p><p><b>แนะนำ:</b> ${iaIn(a.action)}</p>` : ''}
         <p class="mute">ระบบคำนวณ: ${esc(x.signal.why)}</p>
         <p class="mute">7 วัน: ${[bd('A', x.boards_d7.A), bd('B', x.boards_d7.B)].filter(Boolean).join(' · ') || 'ไม่มีค่าแอด'}</p>
+        ${iaBrStages(x)}
         <div class="iacont">${cont('ขายได้ดีใน 30 วัน', x.best)}${cont('ใช้เงินแล้วยังไม่ได้ซื้อใน 30 วัน', x.waste)}</div></div></td></tr>`;
     }).join('') + '</tbody>';
 }
