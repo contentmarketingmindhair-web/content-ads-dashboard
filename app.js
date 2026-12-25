@@ -940,9 +940,59 @@ function openBrief(code) {
   $('#bAdsPart').hidden = !isAds; $('#bManual').hidden = !isAds;
   fillSelect($('#bStatus'), D.statuses.map(s => [s, s]), c.status);
   $('#bAdIds').value = c.ad_ids; $('#mMonth').value = thisMonth(); ['#mSpend', '#mMsgs', '#mBook'].forEach(s => $(s).value = ''); $('#bManual').open = false;
-  $('#bMsg').textContent = ''; $('#dlg').showModal();
+  $('#bMsg').textContent = ''; $('#bAiBox').hidden = true; $('#bLaunchBox').hidden = true;
+  $('#bLaunch').hidden = !isAds || !c.pick || !!c.ad_ids || !c.post_id;
+  $('#dlg').showModal();
 }
 $('#bClose').onclick = () => $('#dlg').close();
+function briefPatch() {
+  const audSel = $('#bAud').selectedOptions[0];
+  return {pick: $('#bPick').checked, brief: {objective: $('#bObj').value, budget: num($('#bBudget').value), days: num($('#bDays').value), placement: $('#bPlace').value, cta: $('#bCta').value,
+    audience_id: $('#bNewAud').checked ? '' : $('#bAud').value, audience_name: $('#bNewAud').checked || !$('#bAud').value ? '' : audSel.textContent,
+    new_audience: $('#bNewAud').checked, audience_note: $('#bAudNote').value.trim(), note: $('#bNote').value.trim(), group: $('#bGroup').value.trim()}};
+}
+$('#bAiGo').onclick = async () => {
+  const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  const btn = $('#bAiGo'), box = $('#bAiBox');
+  btn.disabled = true; box.hidden = false; box.textContent = 'AI กำลังดูผลแอดเก่าของสาขาและคิดบรีฟ อาจใช้เวลา 10-40 วินาที…';
+  try {
+    const r = await api('aiSuggestBrief', c.code);
+    $('#bObj').value = r.objective; $('#bBudget').value = r.budget; $('#bDays').value = r.days; $('#bPlace').value = r.placement; $('#bCta').value = r.cta;
+    $('#bNewAud').checked = false; $('#bNewAud').onchange(); $('#bAud').value = r.audience_id; $('#bPick').checked = true;
+    box.innerHTML = `<b>AI เสนอ:</b> ${esc(r.objective)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · ${esc(r.audience_name)}<br>${esc(r.reason)}<br><span class="mute">${r.past_count ? `ดูจากแอดเก่า ${fmt(r.past_count)} ตัวในสาขานี้` : 'สาขานี้ยังไม่มีผลแอดเก่า AI เลยเสนองบเริ่มต้น'} · ยังไม่บันทึก ตรวจแล้วกด "บันทึก"</span>`;
+  } catch (err) { box.textContent = 'AI คิดไม่สำเร็จ: ' + err.message; }
+  btn.disabled = false;
+};
+$('#bLaunch').onclick = async () => {
+  const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  const box = $('#bLaunchBox'), btn = $('#bLaunch');
+  btn.disabled = true; box.hidden = false; box.textContent = 'กำลังบันทึกบรีฟและตรวจกับ Meta…';
+  try {
+    const patch = briefPatch();
+    if (!patch.pick) throw new Error('ติ๊ก "เลือกคอนเทนต์นี้ไปยิงแอด" ก่อน');
+    Object.assign(c, await api('updateAd', c.code, patch));
+    const r = await api('launchAds', c.code, {check: true});
+    box.innerHTML = `<h4>ตรวจแล้ว พร้อมสร้าง (ทุกอย่างหยุดไว้ ยังไม่เสียเงิน)</h4>
+      <div>สาขา ${esc(r.branch)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · กลุ่ม ${esc(r.audience)}</div>
+      <div>ตำแหน่ง ${esc(r.placement)} · ปุ่ม ${esc(r.button)}</div>
+      <div>แคมเปญ/ชุดโฆษณา: ${esc(r.campaign)}</div>
+      <ul>${r.ads.map(a => `<li>${esc(a.name)}</li>`).join('')}</ul>
+      <div class="acts"><button type="button" id="bLaunchNo">ยกเลิก</button><button type="button" class="pri" id="bLaunchYes">ยืนยันสร้างแอด (หยุดไว้)</button></div>`;
+    $('#bLaunchNo').onclick = () => { box.hidden = true; };
+    $('#bLaunchYes').onclick = async () => {
+      $('#bLaunchYes').disabled = true; $('#bLaunchNo').disabled = true;
+      box.insertAdjacentHTML('beforeend', '<div class="mute" id="bLaunchWait">กำลังสร้างใน Meta…</div>');
+      try {
+        const d = await api('launchAds', c.code, {});
+        box.innerHTML = `<div class="ok">สร้างแล้ว ${fmt(d.created.length)} แอด สถานะหยุดไว้</div>
+          <ul>${d.created.map(a => `<li>${esc(a.code)} · Ad ID <span class="mono">${esc(a.ad_id)}</span></li>`).join('')}</ul>
+          <div>ตรวจใน Ads Manager แล้วกดเปิดเอง: <a href="${esc(d.manager_url)}" target="_blank" rel="noopener">เปิด Ads Manager</a></div>`;
+        btn.hidden = true; await load(); renderAll();
+      } catch (err) { const w = $('#bLaunchWait'); if (w) w.remove(); box.insertAdjacentHTML('beforeend', `<div class="err">${esc('สร้างไม่สำเร็จ: ' + err.message)}</div>`); $('#bLaunchYes').disabled = false; $('#bLaunchNo').disabled = false; }
+    };
+  } catch (err) { box.textContent = 'ยังยิงไม่ได้: ' + err.message; }
+  btn.disabled = false;
+};
 $('#bForm').addEventListener('submit', async e => {
   e.preventDefault(); const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
   const isAds = D.me.team !== 'content';
