@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798090000">
+<link rel="stylesheet" href="style.css?v=1798091000">
 </head>
 <body>
 <header><div class="wrap">
@@ -323,6 +323,7 @@
     <label>ปุ่มบนแอด<select id="bCta"><option>ส่งข้อความ (Messenger)</option><option>ไม่ใส่ปุ่ม (ตามโพสต์เดิม)</option></select></label>
     <label>ตำแหน่งแสดงผล<select id="bPlace"><option>อัตโนมัติ (Advantage+)</option><option>Facebook อย่างเดียว</option><option>Facebook + Instagram</option></select></label>
   </div>
+  <label>ยิงรวมในชุดโฆษณาเดียวกับ (ไม่บังคับ)<input id="bGroup" list="bGroupL" maxlength="60" placeholder="ตั้งชื่อชุด เช่น ทำสีผม ม.ค. คอนเทนต์ที่ใส่ชื่อเดียวกันจะยิงในชุดเดียวกัน"><datalist id="bGroupL"></datalist></label>
   <label>กลุ่มเป้าหมาย (ใช้กลุ่มที่มีอยู่)<select id="bAud"></select></label>
   <label class="chk"><input type="checkbox" id="bNewAud"> ให้ AI คิดกลุ่มเป้าหมายใหม่ (AI จะเสนอให้ตรวจก่อน)</label>
   <label id="bAudNoteL" hidden>อธิบายกลุ่มที่อยากได้<textarea id="bAudNote" placeholder="เช่น ผู้หญิง 25-45 รอบสาขา 10 กม. สนใจทำสีผม"></textarea></label>
@@ -361,6 +362,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798090000"></script>
+<script src="app.js?v=1798091000"></script>
 </body>
 </html>

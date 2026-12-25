@@ -409,7 +409,7 @@ function updateAd(code, patch) {
       u.brief = JSON.stringify({
         objective: str_(b.objective, 60), budget: num_(b.budget), days: num_(b.days), audience_id: str_(b.audience_id, 40),
         audience_name: str_(b.audience_name, 200), new_audience: !!b.new_audience, audience_note: str_(b.audience_note, 500),
-        placement: str_(b.placement, 100), cta: str_(b.cta, 60), note: str_(b.note, 1000), by: CURRENT_ ? CURRENT_.name : 'AI', at: now_()
+        placement: str_(b.placement, 100), cta: str_(b.cta, 60), group: str_(b.group, 60), note: str_(b.note, 1000), by: CURRENT_ ? CURRENT_.name : 'AI', at: now_()
       });
     }
     u.updated_at = now_(); u.updated_by = CURRENT_ ? CURRENT_.name : 'AI';
