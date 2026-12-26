@@ -934,9 +934,8 @@ function openBrief(code) {
   $('#bPick').checked = c.pick; $('#bObj').value = b.objective || 'ทักแชต'; $('#bBudget').value = b.budget || ''; $('#bDays').value = b.days || '';
   $('#bPlace').value = b.placement || 'อัตโนมัติ (Advantage+)'; $('#bCta').value = b.cta || 'ส่งข้อความ (Messenger)'; $('#bNote').value = b.note || ''; $('#bGroup').value = b.group || '';
   $('#bGroupL').innerHTML = [...new Set(D.contents.filter(x => x.pick && x.brief && x.brief.group).map(x => x.brief.group))].map(g => `<option value="${esc(g)}">`).join('');
-  const auds = D.audiences.filter(a => a.ad_account_id === p.ad_account_id);
-  $('#bAud').innerHTML = `<option value="">${auds.length ? '— เลือกกลุ่มเป้าหมาย —' : '— ยังไม่มีรายชื่อกลุ่ม (ระบบจะดึงจาก Meta) —'}</option>` + auds.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
-  $('#bAud').value = b.audience_id || '';
+  $('#bBoard').value = b.board === 'A' ? 'A' : 'B';
+  fillAuds(b.audience_id || '');
   $('#bNewAud').checked = !!b.new_audience; $('#bAudNote').value = b.audience_note || ''; $('#bNewAud').onchange();
   $('#bAdsPart').hidden = !isAds; $('#bManual').hidden = !isAds;
   fillSelect($('#bStatus'), D.statuses.map(s => [s, s]), c.status);
@@ -946,13 +945,29 @@ function openBrief(code) {
   $('#dlg').showModal();
 }
 $('#bClose').onclick = () => $('#dlg').close();
+// กลุ่มเป้าหมายตามกระดาน: B = บัญชีของสาขา, A = บัญชีรวม (กลุ่มที่ชื่อมีสาขานี้ขึ้นก่อน)
+function fillAuds(sel) {
+  const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  const p = pageMap()[c.page_id] || {}, A = D.boardA || {}, isA = $('#bBoard').value === 'A';
+  const acc = isA ? A.acc : p.ad_account_id;
+  const auds = D.audiences.filter(a => String(a.ad_account_id).replace(/^act_/, '') === String(acc || ''));
+  const keys = ((A.aliases || {})[p.short] || [p.short || '']).map(k => String(k).toLowerCase()).filter(Boolean);
+  const mine = isA ? auds.filter(a => keys.some(k => String(a.name).toLowerCase().includes(k))) : auds;
+  const rest = isA ? auds.filter(a => !mine.includes(a)) : [];
+  const opt = l => l.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+  $('#bAud').innerHTML = `<option value="">${auds.length ? '— เลือกกลุ่มเป้าหมาย —' : '— ยังไม่มีรายชื่อกลุ่ม (ระบบจะดึงจาก Meta) —'}</option>` +
+    (isA ? `<optgroup label="กลุ่มของสาขา${esc(p.short || '')}">${opt(mine)}</optgroup><optgroup label="กลุ่มอื่นในกระดาน A">${opt(rest)}</optgroup>` : opt(auds));
+  $('#bAud').value = auds.some(a => a.id === sel) ? sel : '';
+}
+$('#bBoard').onchange = () => fillAuds($('#bAud').value);
 function briefPatch() {
   const audSel = $('#bAud').selectedOptions[0];
   return {pick: $('#bPick').checked, brief: {objective: $('#bObj').value, budget: num($('#bBudget').value), days: num($('#bDays').value), placement: $('#bPlace').value, cta: $('#bCta').value,
     audience_id: $('#bNewAud').checked ? '' : $('#bAud').value, audience_name: $('#bNewAud').checked || !$('#bAud').value ? '' : audSel.textContent,
-    new_audience: $('#bNewAud').checked, audience_note: $('#bAudNote').value.trim(), note: $('#bNote').value.trim(), group: $('#bGroup').value.trim()}};
+    new_audience: $('#bNewAud').checked, audience_note: $('#bAudNote').value.trim(), note: $('#bNote').value.trim(), group: $('#bGroup').value.trim(), board: $('#bBoard').value}};
 }
 function fillAiBrief(r) {
+  if (r.board && r.board !== $('#bBoard').value) { $('#bBoard').value = r.board; fillAuds(''); }
   $('#bObj').value = r.objective; $('#bBudget').value = r.budget; $('#bDays').value = r.days; $('#bPlace').value = r.placement; $('#bCta').value = r.cta;
   $('#bNewAud').checked = false; $('#bNewAud').onchange(); $('#bAud').value = r.audience_id; $('#bPick').checked = true;
   $('#bAiBox').innerHTML = `<b>AI เสนอ:</b> ${esc(r.objective)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · ${esc(r.audience_name)}<br>${esc(r.reason)}<br><span class="mute">${r.past_count ? `ดูจากแอดเก่า ${fmt(r.past_count)} ตัวในสาขานี้` : 'สาขานี้ยังไม่มีผลแอดเก่า AI เลยเสนองบเริ่มต้น'} · ยังไม่บันทึก ตรวจแล้วกด "บันทึก"</span>`;
@@ -963,7 +978,7 @@ $('#bAiGo').onclick = async () => {
   const btn = $('#bAiGo'), box = $('#bAiBox'), code = c.code, run = ++aiPoll;
   btn.disabled = true; box.hidden = false; box.textContent = 'กำลังส่งงานให้ AI…';
   try {
-    let j = await api('aiRequestBrief', code);
+    let j = await api('aiRequestBrief', code, $('#bBoard').value);
     const t0 = Date.now();
     while (j.status === 'รอ' || j.status === 'กำลังคิด') {
       if (run !== aiPoll || dlgCode !== code || !$('#dlg').open) return;
@@ -991,7 +1006,7 @@ $('#bLaunch').onclick = async () => {
     Object.assign(c, await api('updateAd', c.code, patch));
     const r = await api('launchAds', c.code, {check: true});
     box.innerHTML = `<h4>ตรวจแล้ว พร้อมสร้าง (ทุกอย่างหยุดไว้ ยังไม่เสียเงิน)</h4>
-      <div>สาขา ${esc(r.branch)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · กลุ่ม ${esc(r.audience)}</div>
+      <div>${r.board === 'A' ? 'กระดาน A (บัญชีรวม)' : 'กระดาน B (บัญชีสาขา)'} · สาขา ${esc(r.branch)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · กลุ่ม ${esc(r.audience)}</div>
       <div>ตำแหน่ง ${esc(r.placement)} · ปุ่ม ${esc(r.button)}</div>
       <div>แคมเปญ/ชุดโฆษณา: ${esc(r.campaign)}</div>
       <ul>${r.ads.map(a => `<li>${esc(a.name)}</li>`).join('')}</ul>
@@ -1014,10 +1029,7 @@ $('#bLaunch').onclick = async () => {
 $('#bForm').addEventListener('submit', async e => {
   e.preventDefault(); const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
   const isAds = D.me.team !== 'content';
-  const audSel = $('#bAud').selectedOptions[0];
-  const patch = {pick: $('#bPick').checked, brief: {objective: $('#bObj').value, budget: num($('#bBudget').value), days: num($('#bDays').value), placement: $('#bPlace').value, cta: $('#bCta').value,
-    audience_id: $('#bNewAud').checked ? '' : $('#bAud').value, audience_name: $('#bNewAud').checked || !$('#bAud').value ? '' : audSel.textContent,
-    new_audience: $('#bNewAud').checked, audience_note: $('#bAudNote').value.trim(), note: $('#bNote').value.trim(), group: $('#bGroup').value.trim()}};
+  const patch = briefPatch();
   if (patch.pick && !patch.brief.new_audience && !patch.brief.audience_id && !patch.brief.note) { $('#bMsg').textContent = 'เลือกกลุ่มเป้าหมายที่มีอยู่ หรือติ๊กให้ AI คิดกลุ่มใหม่ หรือเขียนกลุ่มที่ต้องการในคำสั่งเพิ่มเติม'; return; }
   if (isAds) { patch.ad_ids = $('#bAdIds').value; if ($('#bStatus').value !== c.status) patch.status = $('#bStatus').value; }
   $('#bSave').disabled = true; $('#bMsg').textContent = 'กำลังบันทึก…';
