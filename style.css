@@ -432,6 +432,7 @@ select.oown{font-size:12px;padding:2px 6px;min-height:28px;margin-top:4px;max-wi
 .iahint{font-size:13px;margin:0}
 .iatext p,.msg p{margin:0 0 8px}.iatext ul,.msg ul{margin:0 0 8px;padding-inline-start:20px}
 #iaOver h3{font-size:15px;margin:12px 0 4px}#iaOver>p{margin:8px 0 0}
+.iastg{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px 18px;font-size:14px}
 .iado{margin:0;padding-inline-start:22px;display:grid;gap:6px}
 .sig{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;white-space:nowrap;background:var(--soft);color:var(--mute)}
 .sig.good{background:var(--ok-soft);color:var(--ok)}
