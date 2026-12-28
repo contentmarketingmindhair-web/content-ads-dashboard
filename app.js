@@ -66,7 +66,7 @@ async function load() {
   renderAll(); route();
   // โหลดล่วงหน้าเมนูที่ยังไม่ได้เปิด จะได้สลับเมนูแล้วเห็นข้อมูลทันที
   if (can('report') && !R) setTimeout(() => loadReport(), 0);
-  if (can('content')) setTimeout(prefetchSched, 0);
+  if (can('content')) { setTimeout(prefetchSched, 0); setTimeout(hashAll, 8000); }
 }
 function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
 
@@ -689,6 +689,29 @@ function oldPosts(m) {
 const oldState = m => (m && (m < OLD_FROM || m >= thisMonth()) ? {} : OLD[m] || {});
 /* รูปโพสต์ย้อนหลังเป็นไฟล์เต็มจาก Facebook คำนวณรหัสรูปทีละชุด บนมือถือทำน้อยลงเพื่อประหยัดเน็ต */
 const HASH_CAP = innerWidth < 700 ? 60 : 200;
+/* คำนวณรหัสรูปของโพสต์ย้อนหลังทุกเดือนให้ครบเบื้องหลัง (คอมพิวเตอร์เท่านั้น) ไม่งั้นเดือนที่ยังไม่เคยเปิดจะรวมคอนเทนต์ซ้ำได้ไม่ครบ
+   ผลเก็บไว้หลังบ้าน ทำครั้งเดียวใช้ได้ทุกคน */
+let hashAllOn = false;
+async function hashAll() {
+  const day = 'cad_hashall';
+  if (hashAllOn || innerWidth < 700 || !can('content') || store.get(day) === today()) return;
+  hashAllOn = true;
+  try {
+    if (!(OLD[''] && OLD[''].posts)) { oldPosts(''); while (OLD[''].busy) await new Promise(r => setTimeout(r, 1000)); }
+    const l = OLD[''].posts; if (!l) return;
+    seedHashes(l.map(c => [c.post_id, c.ihash]));
+    const items = l.map(c => ({id: c.post_id, url: c.thumb}));
+    let n = 0;
+    while (items.some(x => x.url && !IH[x.id] && !ihFail.has(x.id))) {
+      if (document.hidden) { await new Promise(r => setTimeout(r, 5000)); continue; }   // ไม่ได้ดูหน้านี้อยู่ พักก่อน
+      const todo = items.filter(x => x.url && !IH[x.id] && !ihFail.has(x.id) && !ihBusy.has(x.id));
+      if (todo.length) await new Promise(r => ensureHashes(todo, r, 400)); else await new Promise(r => setTimeout(r, 1000));
+      if (++n % 5 === 0) renderContent();
+    }
+    store.set(day, today());
+    if (n) renderContent();
+  } catch {} finally { hashAllOn = false; }
+}
 
 /* ปฏิทิน */
 let cView = store.get('cad_cview') || 'cal', selDay = today();
@@ -781,9 +804,8 @@ function renderContent() {
   const list = calNoDay ? [] : base.filter(c => day ? c.date === day : (!m || (c.date || '').startsWith(m)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.code.localeCompare(a.code));
   $('#cDayClear').hidden = true;
-  // ดูทุกสาขา: รวมคอนเทนต์ที่ข้อความบรรทัดแรกเหมือนกัน (ลงหลายเพจ) เป็นการ์ดเดียว
-  $('#cSameL').hidden = !!pg;
-  const same = !pg && $('#cSame').checked, groups = [], gi = {};
+  // รวมคอนเทนต์เดียวกันเป็นการ์ดเดียว ทั้งที่ลงหลายสาขาและที่ลงซ้ำในสาขาเดียว
+  const same = $('#cSame').checked, groups = [], gi = {};
   let grp = {};
   if (same) {
     seedHashes(list.map(c => [c.post_id, c.ihash]));
@@ -1187,8 +1209,7 @@ function renderReport() {
   const br = $('#rBranch').value;
   // รวมต่อคอนเทนต์ (ทุกสาขา: คอนเทนต์เดียวกันที่ยิงหลายสาขารวมเป็นแถวเดียว)
   // ดูรวมสาขาและติ๊ก "รวมโพสต์ที่เหมือนกัน": โพสต์คนละเพจ/คนละครั้งที่ข้อความบรรทัดแรกตรงกันนับเป็นคอนเทนต์เดียว
-  $('#rSameL').hidden = !!br;
-  const same = !br && $('#rSame').checked;
+  const same = $('#rSame').checked;
   let grp = {};
   if (same) {
     seedHashes(Object.entries(R.hashes || {}).map(([cid, h]) => [rPostId(cid), h]));
@@ -1272,11 +1293,14 @@ const hPop = v => { v -= v >>> 1 & 0x55555555; v = (v & 0x33333333) + (v >>> 2 &
 /** จำนวนจุดที่รหัสรูปต่างกัน (0–256) */
 const hDiff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += hPop(a[i] ^ b[i]); return n; };
 /** จัดกลุ่มตามรหัสรูป: items = [{k, h}] คืน k -> คีย์กลุ่ม (ไม่มีรหัสรูป = อยู่กลุ่มตัวเอง) เทียบทีละ 32 บิต เพราะทั้งปีมีหลายพันโพสต์ */
+// เทมเพลตโปรราคา "MINDHAIR ก่อนยืด/หลังยืด" กรอบและข้อความเหมือนกันหมด ลูกค้าคนละคนต่างกันแค่ 17–20 จุด ต้องใช้เกณฑ์แคบกว่า (ลูกค้าคนเดียวกันต่างไม่เกิน 6)
+const PRICE_TMPL = hBits('672c6a906d049aa0eaa8e8a8e8ece8e8c8e8ee68aca881b03b13025b01de0b65');
 function yGroups(items) {
   const reps = [], out = {};
   for (const {k, h} of items) {
     out[k] = k; if (!h) continue;
-    const b = hBits(h), g = reps.find(r => { let n = 0; for (let i = 0; i < b.length; i++) if ((n += hPop(r.b[i] ^ b[i])) > IH_DIST) return false; return true; });
+    const b = hBits(h), max = b.length === PRICE_TMPL.length && hDiff(b, PRICE_TMPL) <= 45 ? 10 : IH_DIST;
+    const g = reps.find(r => { let n = 0; for (let i = 0; i < b.length; i++) if ((n += hPop(r.b[i] ^ b[i])) > max) return false; return true; });
     if (g) out[k] = g.k; else reps.push({k, b});
   }
   return out;
@@ -1306,6 +1330,9 @@ function nearVideos(items) {
   // เพจและวันเดียวกัน ไม่ดูแคปชัน (บางโพสต์ไม่มีแคปชันหรือพิมพ์ต่างกันนิดหน่อย) ยกเว้นคลิปเทมเพลตที่ยาวเท่ากันทุกตัว
   for (const x of items) { const c = x.date && isVideo(x) && clipInfo(x); if (c && !isTmpl(c)) { const d = x.page + '|' + x.date; (day[d] = day[d] || []).push({k: x.k, c}); } }
   for (const l of Object.values(day)) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) if (sameClip(l[i].c, l[j].c)) out.push([l[i].k, l[j].k]);
+  // คลิปเดิมที่ลงคนละสาขาหรือลงซ้ำคนละวัน แคปชันไม่ตรงกันก็ได้: ยาวเท่ากัน (±0.15 วินาที) และภาพปกใกล้กัน
+  const len = items.map(x => ({k: x.k, h: x.h, c: x.h && isVideo(x) ? clipInfo(x) : null})).filter(x => x.c && !isTmpl(x.c)).map(x => ({k: x.k, b: hBits(x.h), len: x.c.len})).sort((a, b) => a.len - b.len);
+  for (let i = 0; i < len.length; i++) for (let j = i + 1; j < len.length && len[j].len - len[i].len <= .15; j++) if (hDiff(len[i].b, len[j].b) <= 48) out.push([len[i].k, len[j].k]);
   for (const x of items) if (x.date && isVideo(x) && (x.h || clipInfo(x))) { const t = String(x.title || '').replace(/[\s"“”]+/g, ''); if (t) (by[t] = by[t] || []).push({k: x.k, b: x.h ? hBits(x.h) : null, c: clipInfo(x), d: Date.parse(x.date), p: x.page + '|' + x.date}); }
   for (const l of Object.values(by)) {
     const near = l.map(() => ({i: -1, n: 999, n2: 999}));   // ตัวใกล้สุดในเพจ/วันเดียวกัน และระยะของอันดับ 2
