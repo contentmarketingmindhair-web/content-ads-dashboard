@@ -1187,7 +1187,7 @@ async function loadReport(force) {
   if (rBusy || (!force && R && key === rKey)) return;
   rBusy = true; $('#rSub').textContent = 'กำลังโหลดข้อมูล…';
   try {
-    const fresh = rFresh, res = await api('adReport', from, to, fresh);  // ครั้งแรกไม่ส่งช่วง หลังบ้านเลือกเดือนล่าสุดที่มีข้อมูลให้
+    const fresh = rFresh, res = await api('adReport', from, to, fresh && 'mo');  // ครั้งแรกไม่ส่งช่วง หลังบ้านเลือกเดือนล่าสุดที่มีข้อมูลให้ ('mo' = คอนเทนต์ใหม่แบบมียอดแยกเดือน แยกแคชจากชุดเก่า)
     if (fresh !== rFresh) { rBusy = false; return loadReport(); }
     if (rKey !== fresh + '|' + res.from + '|' + res.to) { rAd = ''; rOpen.clear(); }
     R = res; $('#rFrom').value = R.from; $('#rTo').value = R.to; rKey = fresh + '|' + R.from + '|' + R.to;
