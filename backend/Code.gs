@@ -2541,7 +2541,10 @@ function dailyAnalysis() {
 }
 function dailyIfDue_() {
   const today = fmtDate_(new Date());
-  if (!reportDates_().some(function (d) { return d.date === today; })) dailyAnalysis();
+  if (!reportDates_().some(function (d) { return d.date === today; })) return dailyAnalysis();
+  // บทวิเคราะห์ของวันนี้ไม่สำเร็จ (เช่น Mac หลับกลางคัน) ลงคิวใหม่เอง รวมไม่เกิน 4 ครั้งต่อวัน
+  const js = aiJobRows_().filter(function (j) { return str_(j.code) === DAILY_CODE + today; }), last = js[js.length - 1];
+  if (last && last.status === 'ไม่สำเร็จ' && js.length < 4) queueAdd_(DAILY_CODE + today);
 }
 function aiWorkerOut_() {
   const seen = workerSeen_();
