@@ -2145,12 +2145,12 @@ function yearStoryUnit_(acc, st, left) {
 function yearFill_(left, toks) {
   const have = {}, need = {};
   ['Contents', 'YearPosts'].forEach(function (n) { rows_(n).forEach(function (r) { if (r.post_id) have[str_(r.post_id)] = 1; }); });
-  rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (/^\d+_\d+$/.test(s) && !have[s]) need[s] = 1; });
-  const ids = Object.keys(need);
+  rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (/^\d+_\d+$/.test(s) && !have[s]) need[s] = (need[s] || 0) + num_(r.spend); });
+  const ids = Object.keys(need).sort(function (a, b) { return need[b] - need[a]; });   // ค่าแอดมากก่อน
   let buf = [], i = 0;
   const flush = function () { yearPutPosts_(buf); buf = []; };
-  for (; i < ids.length && left() > 0; i += 10) {
-    const part = ids.slice(i, i + 10), reqs = [], at = [];
+  for (; i < ids.length && left() > 0; i += 25) {
+    const part = ids.slice(i, i + 25), reqs = [], at = [];
     part.forEach(function (id) {
       const pid = id.split('_')[0], tk = yearToken_(pid, toks);
       if (!tk) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'no_access' }); return; }
@@ -2166,7 +2166,7 @@ function yearFill_(left, toks) {
       b.id = id;
       buf.push(yearPost_(b, pid, b.is_published === false ? 'dark' : 'page'));
     });
-    if (buf.length >= 100) flush();
+    if (buf.length >= 300) flush();   // แต่ละครั้งต้องอ่านทั้งแท็บ เขียนทีละมากจึงเร็วกว่า
     Utilities.sleep(500);
   }
   flush();
