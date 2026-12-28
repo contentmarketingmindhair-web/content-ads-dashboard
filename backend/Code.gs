@@ -2190,7 +2190,11 @@ function yearThumbs_(left) {
   let i = 0;
   for (; i < todo.length && left() > 0; i += 10) {
     const part = todo.slice(i, i + 10);
-    let res = []; try { res = UrlFetchApp.fetchAll(part.map(function (r) { return { url: str_(r.picture, 2000), muteHttpExceptions: true }; })); } catch (e) {}
+    let res = [];
+    for (let t = 0; !res.length; t++) {
+      try { res = UrlFetchApp.fetchAll(part.map(function (r) { return { url: str_(r.picture, 2000), muteHttpExceptions: true }; })); }
+      catch (e) { if (t >= 3) throw e; Utilities.sleep(3000 * (t + 1)); }   // ดึงไม่ได้ทั้งชุด อย่าล้างลิงก์รูปเดิม
+    }
     part.forEach(function (r, j) {
       let u = ''; try { u = saveImgBlob_(res[j], str_(r.post_id), folder); } catch (e) {}
       s.getRange(r._row, ci).setValue(u);   // เก็บไม่ได้ให้ว่างไว้ จะได้ไม่วนทำซ้ำ
