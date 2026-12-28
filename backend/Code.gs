@@ -1922,6 +1922,8 @@ function yearStart() {
   log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'เริ่มดึงผลงานทั้งปี', yearState_());
   return yearProgress_();
 }
+/** กดเรียกใช้เองใน Apps Script เมื่ออยากให้เสร็จเร็วขึ้น ทำต่อครั้งละราว 4 นาที ไม่กินโควตาเวลาของตัวตั้งเวลา */
+function yearRunNow() { continueYear('hand'); console.log(JSON.stringify({ state: yearState_(), progress: yearProgress_() })); }
 /** ทุกคืนตี 5: ดึงเดือนนี้ใหม่ (7 วันแรกของเดือนดึงเดือนก่อนด้วย เพราะ Meta ยังนับยอดย้อนหลังให้) */
 function yearNightly() {
   if (yearState_() || !PropertiesService.getScriptProperties().getProperty('YEAR_DONE')) return;   // ยังไม่เคยดึงทั้งปี หรือกำลังดึงอยู่
@@ -1949,7 +1951,8 @@ function yearProgress_() {
   return { running: !!(st && !st.nightly), pct: st && !st.nightly ? Math.min(99, Math.round(st.i / Math.max(1, yearUnits_(st).length) * 100)) : null,
     done: p.getProperty('YEAR_DONE') || '', notes: note };
 }
-function continueYear() {
+function continueYear(e) {
+  const byHand = e === 'hand';   // ตัวตั้งเวลาส่ง event เป็น object มาให้ จึงไม่ปนกัน
   const props = PropertiesService.getScriptProperties(), st = yearState_();
   if (!st) { yearNext_(null); return; }
   const busy = Number(props.getProperty('YEAR_BUSY') || 0);
@@ -1957,7 +1960,7 @@ function continueYear() {
   props.setProperty('YEAR_BUSY', String(Date.now()));
   const t0 = Date.now(), day = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd');   // โควตาของ Google เริ่มนับใหม่ตามเวลานี้
   if (st.day !== day) { st.day = day; st.used = 0; }
-  if (st.used >= YEAR_DAY_MS) { yearNext_(3 * 3600000); props.deleteProperty('YEAR_BUSY'); return; }
+  if (!byHand && st.used >= YEAR_DAY_MS) { yearNext_(3 * 3600000); props.deleteProperty('YEAR_BUSY'); return; }
   yearNext_(10 * 60000);   // เผื่อรอบนี้ถูกตัดกลางทาง จะมีรอบถัดไปมาทำต่อ
   let wait = 60000, finished = false;
   const left = function () { return YEAR_RUN_MS - (Date.now() - t0); };
@@ -1981,7 +1984,7 @@ function continueYear() {
       yearSave_(st);
     }
   } finally {
-    st.used = (st.used || 0) + (Date.now() - t0);
+    if (!byHand) st.used = (st.used || 0) + (Date.now() - t0);
     if (finished) {
       props.deleteProperty('YEAR_SYNC');
       if (!st.nightly || st.notes.length) props.setProperty('YEAR_NOTES', JSON.stringify(st.notes));
