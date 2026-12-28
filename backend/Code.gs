@@ -1905,6 +1905,8 @@ function monthsBetween_(a, b) {
 }
 function yearState_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('YEAR_SYNC') || 'null'); } catch (e) { return null; } }
 function yearSave_(st) { PropertiesService.getScriptProperties().setProperty('YEAR_SYNC', JSON.stringify(st)); }
+/** ข้อมูลทั้งปีเปลี่ยน: คำนวณใหม่เฉพาะหน้านี้ ไม่ใช้ bumpVer_ เพราะจะล้างแคชทั้งเว็บทุกรอบที่ดึง */
+function yearBump_() { PropertiesService.getScriptProperties().setProperty('YEAR_VER', String(Date.now())); }
 /** ตั้งรอบถัดไป (มีได้ครั้งละตัวเดียว) ms = null คือไม่ต้องทำต่อ */
 function yearNext_(ms) {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'continueYear') ScriptApp.deleteTrigger(t); });
@@ -1917,7 +1919,7 @@ function yearStart() {
   try {
     if (!yearState_()) yearSave_({ from: YEAR_START, to: fmtDate_(new Date()).slice(0, 7), i: 0, fail: [], notes: [], at: now_() });
     yearSheet_('AdMonths'); yearSheet_('YearPosts');
-    yearNext_(1000);
+    yearNext_(1000); yearBump_();
   } finally { lock.releaseLock(); }
   log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'เริ่มดึงผลงานทั้งปี', yearState_());
   return yearProgress_();
@@ -1973,14 +1975,15 @@ function continueYear(e) {
       const u = units[idx];
       let more = false;
       try {
-        if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m) : u.k === 'fill' ? yearFill_(left, toks) : yearThumbs_(left);
+        if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m, st, left) : u.k === 'fill' ? yearFill_(left, toks) : yearThumbs_(left);
       } catch (e) {
         const msg = str_(e && e.message, 200);
-        if (YEAR_RATE_RE.test(msg) && (st.waits = (st.waits || 0) + 1) <= 40) { wait = 15 * 60000; break; }   // Meta ให้พักก่อน
+        if (YEAR_RATE_RE.test(msg) && (st.waits = (st.waits || 0) + 1) <= 40) { console.log(u.label + ' ' + (u.m || '') + ': ' + msg); wait = 15 * 60000; break; }   // Meta ให้พักก่อน
         if (again) yearNote_(st, u, msg); else st.fail.push(idx);   // พลาดครั้งแรกเก็บไว้ลองอีกครั้งตอนท้าย
       }
       if (more) continue;   // งานนี้ยังไม่หมด (เวลาหมดก่อน) ทำต่อรอบหน้า
       if (again) st.fail.shift(); else st.i++;
+      st.waits = 0;
       yearSave_(st);
     }
   } finally {
@@ -1993,7 +1996,7 @@ function continueYear(e) {
       yearNext_(null);
     } else { yearSave_(st); yearNext_(wait); }
     props.deleteProperty('YEAR_BUSY');
-    bumpVer_();
+    yearBump_();
   }
 }
 function yearToken_(pid, toks) { if (toks[pid] === undefined) { try { toks[pid] = pageToken_(pid); } catch (e) { toks[pid] = ''; } } return toks[pid]; }
@@ -2044,40 +2047,64 @@ function yearInsights_(accId, since, until, tok) {
     return Object.keys(sum).map(function (k) { return sum[k]; });
   }
 }
-function yearAdsUnit_(acc, month) {
-  const today = fmtDate_(new Date()), end = monthEnd_(month), toks = tokens_();
-  let ins = null, tok = '', err = null;
-  for (let t = 0; t < toks.length && !ins; t++) {
-    try { ins = yearInsights_(acc.id, month + '-01', end > today ? today : end, toks[t]); tok = toks[t]; }
-    catch (e) { if (YEAR_RATE_RE.test(e.message)) throw e; err = e; }
-  }
-  if (!ins) throw err || new Error('เข้าบัญชีไม่ได้');
-  if (!ins.length) return false;
-  // Post ID ของแอดที่เคยถามแล้วใช้ของเดิม
-  const story = {};
-  rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (s) story[str_(r.ad_id)] = s; });
-  const ids = ins.map(function (r) { return r.ad_id; }).filter(function (a) { return !story[a]; });
-  const ask = function (part, status) {
-    const flt = [{ field: 'id', operator: 'IN', value: part }];
-    if (status) flt.push({ field: 'effective_status', operator: 'IN', value: status });
-    graph_('act_' + acc.id + '/ads', { fields: 'id,creative{effective_object_story_id}', limit: 50, filtering: JSON.stringify(flt) }, tok)
-      .forEach(function (a) { story[a.id] = a.creative && a.creative.effective_object_story_id || ''; });
+function yearAdsUnit_(acc, month, st, left) {
+  const toks = tokens_(), k = acc.id + '|' + month, done = [];
+  const save = function (list) {
+    if (!list.length) return;
+    const lock = LockService.getScriptLock(); lock.waitLock(60000);
+    try { upsertRows_('AdMonths', list, true); } finally { lock.releaseLock(); }
   };
-  for (let i = 0; i < ids.length; i += 50) {
-    const part = ids.slice(i, i + 50);
-    ask(part);
-    // แอดเก่าที่เก็บถาวรหรือลบแล้ว Meta ไม่ส่งมาให้ถ้าไม่ระบุสถานะ ถ้าขอไม่ได้ก็ยังนับผลแอด แค่จะไม่รู้ว่าเป็นโพสต์ไหน
-    const miss = part.filter(function (a) { return story[a] === undefined; });
-    if (miss.length) ['ARCHIVED', 'DELETED'].forEach(function (st) { try { ask(miss, [st]); } catch (e) { if (YEAR_RATE_RE.test(e.message)) throw e; } });
-  }
-  const lock = LockService.getScriptLock(); lock.waitLock(60000);
-  try {
-    upsertRows_('AdMonths', ins.map(function (r) {
-      const sid = story[r.ad_id] || '';
-      return { key: r.ad_id + '|' + month, month: month, ad_account_id: acc.id, page_id: mainPage_(sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id),
+  const pageOf = function (sid) { return mainPage_(sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id); };
+  // ขั้น 1: ตัวเลขของทุกแอดในเดือน บันทึกก่อนเลย
+  if (!st.ads || st.ads.k !== k) {
+    const today = fmtDate_(new Date()), end = monthEnd_(month);
+    let ins = null, ti = 0, err = null;
+    for (let t = 0; t < toks.length && !ins; t++) {
+      try { ins = yearInsights_(acc.id, month + '-01', end > today ? today : end, toks[t]); ti = t; }
+      catch (e) { if (YEAR_RATE_RE.test(e.message)) throw e; err = e; }
+    }
+    if (!ins) throw err || new Error('เข้าบัญชีไม่ได้');
+    if (!ins.length) return false;
+    const known = {};   // Post ID ของแอดที่เคยถามแล้วใช้ของเดิม
+    rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (s) known[str_(r.ad_id)] = s; });
+    save(ins.map(function (r) {
+      const sid = known[r.ad_id] || '';
+      return { key: r.ad_id + '|' + month, month: month, ad_account_id: acc.id, page_id: pageOf(sid),
         ad_id: r.ad_id, ad_name: r.ad_name, story_id: sid, spend: Math.round(r.spend * 100) / 100, msgs: r.msgs, buys: r.buys, updated_at: now_() };
-    }), true);
-  } finally { lock.releaseLock(); }
+    }));
+    st.ads = { k: k, n: 0, t: ti }; yearSave_(st);
+  }
+  // ขั้น 2: ถาม Post ID ทีละ 50 แอด จำไว้ว่าถึงไหน ถ้า Meta ให้พักหรือหมดเวลา รอบหน้าทำต่อจากจุดเดิม
+  const all = rows_('AdMonths').filter(function (r) { return str_(r.ad_account_id) === acc.id && str_(r.month).slice(0, 7) === month; })
+    .sort(function (a, b) { return str_(a.ad_id) < str_(b.ad_id) ? -1 : 1; });
+  const tok = toks[st.ads.t] || toks[0];
+  let n = st.ads.n, err = null;
+  while (n < all.length && left() > 0) {
+    const need = {}, part = all.slice(n, n + 50).filter(function (r) { return !str_(r.story_id); });
+    part.forEach(function (r) { need[str_(r.ad_id)] = r; });
+    const ask = function (status) {
+      const ids = Object.keys(need); if (!ids.length) return;
+      const flt = [{ field: 'id', operator: 'IN', value: ids }];
+      if (status) flt.push({ field: 'effective_status', operator: 'IN', value: [status] });
+      graph_('act_' + acc.id + '/ads', { fields: 'id,creative{effective_object_story_id}', limit: 50, filtering: JSON.stringify(flt) }, tok).forEach(function (a) {
+        const r = need[a.id], sid = a.creative && a.creative.effective_object_story_id || ''; if (!r) return;
+        delete need[a.id];
+        if (sid) { r.story_id = sid; r.page_id = pageOf(sid); r.updated_at = now_(); done.push(r); }
+      });
+    };
+    try {
+      ask();
+      // แอดเก่าที่เก็บถาวรหรือลบแล้ว Meta ไม่ส่งมาให้ถ้าไม่ระบุสถานะ ถ้าขอไม่ได้ก็ยังนับผลแอด แค่จะไม่รู้ว่าเป็นโพสต์ไหน
+      ['ARCHIVED', 'DELETED'].forEach(function (x) { try { ask(x); } catch (e) { if (YEAR_RATE_RE.test(e.message)) throw e; } });
+    } catch (e) { err = e; break; }
+    n += 50;
+  }
+  save(done);
+  if (n > st.ads.n) st.waits = 0;   // คืบหน้าอยู่ ไม่นับว่าติดเพดานซ้ำ
+  st.ads.n = n;
+  if (err) throw err;
+  if (n < all.length) return true;
+  delete st.ads;
   return false;
 }
 /** โพสต์ที่ถูกยิงแอดแต่ยังไม่มีข้อมูล (โพสต์ปีก่อน โพสต์ที่สร้างจากตัวจัดการโฆษณา หรือที่ Facebook ส่งให้ไม่ครบ) ขอทีละโพสต์ คืน true ถ้ายังไม่หมด */
@@ -3146,15 +3173,17 @@ function runCached_(action, fn, args) {
     return out;
   }
   // เก็บข้อมูลชุดเต็มชุดเดียว แอดมินรับจองกรองเอาเฉพาะของตัวเองจากชุดนั้น (เร็ว ไม่ต้องคำนวณใหม่ต่อคน)
-  const ver = dataVer_(), a = JSON.stringify(args);
+  // หน้าผลงานทั้งปีมีเลขรุ่นของตัวเอง (คิดใหม่เมื่อดึงข้อมูลเพิ่ม และอย่างน้อยชั่วโมงละครั้ง)
+  const yr = action === 'yearReport', a = JSON.stringify(args);
+  const ver = yr ? (PropertiesService.getScriptProperties().getProperty('YEAR_VER') || '0') + '|' + now_().slice(0, 13) : dataVer_();
   const key = cacheKey_([action, 'all', ver, a].join('|')), lastKey = cacheKey_([action, 'all', 'last', a].join('|'));
   let out = cacheGet_(key);
-  if (out == null && !FORCE_FRESH_) {
+  if (out == null && !FORCE_FRESH_ && !yr) {
     // ข้อมูลเพิ่งเปลี่ยนจากงานเบื้องหลัง (ดึงโพสต์ เก็บรูป ฯลฯ): ส่งชุดล่าสุดที่มีไปก่อน แล้วเตรียมชุดใหม่ใน 1 นาที
     const last = cacheGet_(lastKey), uw = Number(PropertiesService.getScriptProperties().getProperty('USER_WRITE') || 0);
     if (last && last.d != null && Number(last.v) >= uw) { out = last.d; scheduleWarm_(); }
   }
-  if (out == null) { out = FULL_API_[action].apply(null, args); cachePut_(key, out); cachePut_(lastKey, { v: ver, d: out }); }
+  if (out == null) { out = FULL_API_[action].apply(null, args); cachePut_(key, out); if (!yr) cachePut_(lastKey, { v: ver, d: out }); }
   if (isBooking_()) out = action === 'bootstrap' ? bootstrapBooking_(out) : action === 'leadCases' ? bookingCases_(out) : out;
   if (action === 'bootstrap' && out) out.me = CURRENT_;
   return out;
