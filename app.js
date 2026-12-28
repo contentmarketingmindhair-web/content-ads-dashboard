@@ -99,7 +99,6 @@ async function imgHash(url) {
   }
   return hex;
 }
-const ham = (a, b) => { if (a.length !== b.length) return 999; let n = 0; for (let i = 0; i < a.length; i++) { let v = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (v) { n += v & 1; v >>= 1; } } return n; };
 function seedHashes(list) { for (const [id, h] of list) if (id && h && h.length === IH_W * IH_W / 4 && !IH[id]) IH[id] = h; }
 /** คำนวณรหัสรูปที่ยังไม่มี (ทีละ 6 รูป) เสร็จแล้วเรียก done เพื่อวาดใหม่ */
 const ihWait = new Set();
@@ -119,16 +118,6 @@ function ensureHashes(items, done, cap = Infinity) {
     ihTimer = setTimeout(() => { const l = ihSend.splice(0); if (l.length) api('saveHashes', l).catch(() => {}); }, 1500);
     done();
   });
-}
-/** จัดกลุ่มตามรหัสรูป: items = [{k, h}] คืน k -> คีย์กลุ่ม (ตัวที่ไม่มีรหัสรูปอยู่กลุ่มตัวเอง) */
-function simGroups(items) {
-  const reps = [], out = {};
-  for (const it of items) {
-    if (!it.h) { out[it.k] = it.k; continue; }
-    const g = reps.find(r => ham(r.h, it.h) <= IH_DIST);
-    if (g) out[it.k] = g.k; else { reps.push(it); out[it.k] = it.k; }
-  }
-  return out;
 }
 
 /* ---------------- routing / roles ---------------- */
@@ -737,11 +726,11 @@ $('#cDayClear').onclick = () => { selDay = ''; renderContent(); };
 function renderCal(rows) {
   const m = calMonth(), [y, mo] = ymd(m), days = new Date(y, mo, 0).getDate(), first = new Date(y, mo - 1, 1).getDay();
   const by = {}; rows.forEach(c => { if ((c.date || '').startsWith(m)) (by[c.date] = by[c.date] || []).push(c); });
-  // นับเป็นคอนเทนต์ที่ไม่ซ้ำกัน: โพสต์ที่รูปเหมือนกัน (ลงหลายสาขา) นับเป็น 1 คอนเทนต์
+  // นับเป็นคอนเทนต์ที่ไม่ซ้ำกัน: คอนเทนต์เดียวกันที่ลงหลายสาขา นับเป็น 1 คอนเทนต์
   const mrows = Object.values(by).flat();
   seedHashes(rows.map(c => [c.post_id, c.ihash]));
   ensureHashes(mrows.map(c => ({id: c.post_id, url: c.thumb})), renderContent, HASH_CAP);
-  const grp = yGroups(mrows.map(c => ({k: c.code, h: IH[c.post_id]})));
+  const grp = sameGroups(mrows.map(c => ({...c, k: c.code, h: IH[c.post_id]})));
   const uniq = l => new Set(l.map(c => grp[c.code])).size;
   const max = Math.max(1, ...Object.values(by).map(uniq));
   const total = uniq(mrows), posts = mrows.length;
@@ -799,7 +788,7 @@ function renderContent() {
   if (same) {
     seedHashes(list.map(c => [c.post_id, c.ihash]));
     if (m || q) ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderContent, HASH_CAP);   // "ทุกเดือน" มีเป็นหมื่นรูป ใช้เฉพาะรหัสที่เก็บไว้แล้ว
-    grp = yGroups(list.map(c => ({k: c.code, h: IH[c.post_id]})));
+    grp = sameGroups(list.map(c => ({...c, k: c.code, h: IH[c.post_id]})));
   }
   for (const c of list) {
     const k = same ? grp[c.code] : c.code;
@@ -911,7 +900,7 @@ function renderAds() {
   if (same) {
     seedHashes(D.contents.map(c => [c.post_id, c.ihash]));
     ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderAds);
-    grp = simGroups(list.map(c => ({k: c.code, h: IH[c.post_id]})));
+    grp = sameGroups(list.map(c => ({...c, k: c.code, h: IH[c.post_id]})));
   }
   for (const c of list) { const k = same ? grp[c.code] : c.code; if (gi[k] !== undefined) groups[gi[k]].push(c); else { gi[k] = groups.length; groups.push([c]); } }
   const ST_ORDER = ['กำลังยิง', 'เลือกยิงแล้ว', 'รอยิงแอด', 'หยุดยิง', 'ไม่ยิง'];
@@ -1205,7 +1194,8 @@ function renderReport() {
     seedHashes(Object.entries(R.hashes || {}).map(([cid, h]) => [rPostId(cid), h]));
     const cids = [...new Set(R.rows.filter(r => !notOurs(r)).sort((a, b) => b.spend - a.spend).map(r => r.cid))];
     ensureHashes(cids.map(cid => ({id: rPostId(cid), url: R.imgs[cid]})), renderReport, HASH_CAP);
-    grp = yGroups(cids.map(cid => ({k: cid, h: IH[rPostId(cid)]})));
+    const posted = {}; R.rows.forEach(r => { posted[r.cid] = r.posted; });
+    grp = sameGroups(cids.map(cid => ({...R.codes[cid], k: cid, h: IH[rPostId(cid)], date: posted[cid]})));
   }
   const per = {};
   for (const r of R.rows) {
@@ -1237,7 +1227,7 @@ function renderReport() {
     const url = fbUrl(c.url || (post ? 'https://www.facebook.com/' + post : ''));
     const name = c.code ? `<span class="code">${esc(c.code)}</span> <span class="clamp2">${esc(c.title)}</span>` : (c.title ? `<span class="clamp2">${esc(c.title)}</span>` : `<span class="mute">${esc(post ? 'โพสต์ ' + post.split('_')[1] : 'แอด ' + r.cid.replace(/^AD:/, ''))}</span>`);
     const n = r.cids ? r.cids.size : 1;
-    return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${n > 1 ? `<div class="mute" style="font-size:12px">รวม ${n} โพสต์ที่รูปเหมือนกัน</div>` : ''}</div></div>`;
+    return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${n > 1 ? `<div class="mute" style="font-size:12px">รวม ${n} โพสต์ของคอนเทนต์เดียวกัน</div>` : ''}</div></div>`;
   };
   $('#rTbl').innerHTML = rows.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}${th('msgs', 'จำนวนทัก')}${th('cpm', 'งบ/ทัก')}${th('buys', 'จำนวนจอง')}${th('cpb', 'งบ/จอง')}${rFresh ? th('posted', 'วันที่โพสต์') : th('first', 'ยิงครั้งแรก')}${th('spend', 'ค่าใช้จ่าย')}${th('ads', 'จำนวนแอด')}</tr></thead><tbody>${
     rows.slice(0, rShow).map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td class="n">${rWhen(rFresh ? r.posted : r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
@@ -1277,7 +1267,7 @@ async function loadYear(force) {
   } catch (err) { if (seq === ySeq) $('#ySub').textContent = 'โหลดไม่สำเร็จ: ' + err.message; }
   if (seq === ySeq) yBusy = false;
 }
-/** เหมือน simGroups แต่เทียบทีละ 32 บิต เพราะทั้งปีมีหลายพันโพสต์ */
+/** จัดกลุ่มตามรหัสรูป: items = [{k, h}] คืน k -> คีย์กลุ่ม (ไม่มีรหัสรูป = อยู่กลุ่มตัวเอง) เทียบทีละ 32 บิต เพราะทั้งปีมีหลายพันโพสต์ */
 function yGroups(items) {
   const bits = h => Array.from({length: h.length / 8}, (_, i) => parseInt(h.substr(i * 8, 8), 16));
   const pop = v => { v -= v >>> 1 & 0x55555555; v = (v & 0x33333333) + (v >>> 2 & 0x33333333); return Math.imul(v + (v >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24; };
@@ -1287,6 +1277,31 @@ function yGroups(items) {
     const b = bits(h), g = reps.find(r => { let n = 0; for (let i = 0; i < b.length; i++) if ((n += pop(r.b[i] ^ b[i])) > IH_DIST) return false; return true; });
     if (g) out[k] = g.k; else reps.push({k, b});
   }
+  return out;
+}
+/** จับกลุ่มคอนเทนต์เดียวกัน: รูปเหมือนกัน หรือเป็นวิดีโอที่ข้อความบรรทัดแรกตรงกันและโพสต์ห่างกันไม่เกิน 14 วัน
+ *  (ภาพปกวิดีโอของแต่ละสาขาเป็นคนละเฟรม เทียบรูปอย่างเดียวไม่เจอ)
+ *  เว้นแคปชันที่ขึ้นต้นด้วยแฮชแท็ก เช่น "#ยืดโคนดัดปลาย… #ผมกลางหลัง" เพราะใช้ซ้ำกับลูกค้าหลายคน
+ *  items = [{k, h, title, date, type, url}] คืน k -> คีย์กลุ่ม */
+const VID_DAYS = 14;
+function videoKey({title, type, url}) {
+  if (!/รีล|วิดีโอ/.test(type || '') && !/\/(reel|videos)\//.test(url || '')) return '';
+  const t = String(title || ''); if (/^[^\p{L}\p{N}#]*#/u.test(t)) return '';
+  const k = t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '').slice(0, 120);
+  return k.length >= 12 ? k : '';
+}
+function sameGroups(items) {
+  const out = yGroups(items), up = {}, by = {};
+  const root = k => { while (up[k] !== undefined) k = up[k]; return k; };
+  for (const x of items) { const v = videoKey(x); if (v && x.date) (by[v] = by[v] || []).push(x); }
+  for (const l of Object.values(by)) {
+    l.sort((a, b) => a.date.localeCompare(b.date));
+    for (let i = 1; i < l.length; i++) {
+      if (Date.parse(l[i].date) - Date.parse(l[i - 1].date) > VID_DAYS * 864e5) continue;
+      const a = root(out[l[i - 1].k]), b = root(out[l[i].k]); if (a !== b) up[b] = a;
+    }
+  }
+  for (const k in out) out[k] = root(out[k]);
   return out;
 }
 const yAdd = (a, r) => { a.spend += r[3]; a.msgs += r[4]; a.buys += r[5]; };
@@ -1351,7 +1366,7 @@ function renderYearList(rows, {sel, br, nowM}) {
     seedHashes(cids.map(c => [P[c].id, P[c].h]));
     // คำนวณรหัสรูปเฉพาะตัวที่ใช้งบมากสุดก่อน ทั้งปีมีหลายพันรูป เลือกทีละเดือนจะครบกว่า
     ensureHashes(cids.slice(0, Y_HASH).map(c => ({id: P[c].id, url: P[c].img})), renderYear);
-    grp = yGroups(cids.map(c => ({k: c, h: IH[P[c].id]})));
+    grp = sameGroups(cids.map(c => ({...P[c], k: c, h: IH[P[c].id]})));
   }
   const per = {};
   for (const [r] of rows) {
@@ -1371,7 +1386,7 @@ function renderYearList(rows, {sel, br, nowM}) {
   const card = a => {
     const p = P[a.cid], url = fbUrl(p.url || (/^\d+_\d+$/.test(p.id) ? 'https://www.facebook.com/' + p.id : '')), t = p.title || (p.id.startsWith('AD:') ? 'แอด ' + p.id.slice(3) : 'โพสต์ ' + p.id.split('_').pop());
     const name = `${p.code ? `<span class="code">${esc(p.code)}</span> ` : ''}<span class="clamp2">${esc(t)}</span>`;
-    return `<div class="withth">${thumb({thumb: p.img, url, type: p.type}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${a.cids.size > 1 ? `<div class="mute" style="font-size:12px">รวม ${a.cids.size} โพสต์ที่รูปเหมือนกัน</div>` : ''}</div></div>`;
+    return `<div class="withth">${thumb({thumb: p.img, url, type: p.type}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${a.cids.size > 1 ? `<div class="mute" style="font-size:12px">รวม ${a.cids.size} โพสต์ของคอนเทนต์เดียวกัน</div>` : ''}</div></div>`;
   };
   $('#yTbl').innerHTML = list.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}${th('msgs', 'จำนวนทัก')}${th('cpm', 'งบ/ทัก')}${th('buys', 'จำนวนจอง')}${th('cpb', 'งบ/จอง')}<th>จองแต่ละเดือน (ม.ค.–${Y_TH[nowM - 1]})</th>${th('posted', 'วันที่โพสต์')}${th('spend', 'ค่าใช้จ่าย')}</tr></thead><tbody>${
     list.slice(0, yShow).map(a => `<tr><td style="min-width:240px">${card(a)}</td>${br ? '' : `<td data-l="สาขา">${esc([...a.br].join(', '))}</td>`}<td class="n" data-l="จำนวนทัก">${fmt(a.msgs)}</td><td class="n" data-l="งบ/ทัก">${baht(a.cpm)}</td><td class="n" data-l="จำนวนจอง"${a.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(a.buys)}</td><td class="n" data-l="งบ/จอง">${baht(a.cpb)}</td><td data-l="จองแต่ละเดือน">${spark(a)}</td><td class="n" data-l="วันที่โพสต์">${a.posted ? dYear(a.posted) : '–'}</td><td class="n" data-l="ค่าใช้จ่าย">${baht(a.spend)}</td></tr>`).join('')}</tbody>`

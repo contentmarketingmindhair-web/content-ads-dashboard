@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798470000">
+<link rel="stylesheet" href="style.css?v=1798475000">
 </head>
 <body>
 <header><div class="wrap">
@@ -84,7 +84,7 @@
     </div>
     <label style="flex:1 1 150px">เดือน<select id="cMonth"></select></label>
     <label style="flex:1 1 150px">สาขา<select id="cPage"><option value="">ทุกสาขา</option></select></label>
-    <label id="cSameL" class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="cSame" checked>รวมคอนเทนต์ที่รูปเหมือนกัน</label>
+    <label id="cSameL" class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="cSame" checked>รวมคอนเทนต์เดียวกัน</label>
     <label style="flex:2 1 220px">ค้นหา<input id="cQ" type="search" placeholder="รหัส ชื่อคอนเทนต์ Post ID"></label>
   </div>
   <div id="cCalWrap" class="card">
@@ -190,7 +190,7 @@
     <label style="flex:2 1 220px">ค้นหา<input id="aQ" type="search" placeholder="รหัส ชื่อคอนเทนต์ Post ID Ad ID"></label>
     <label style="flex:1 1 150px">สถานะ<select id="aSt"><option value="">ทั้งหมด</option></select></label>
     <label style="flex:1 1 150px">สาขา<select id="aPage"><option value="">ทุกสาขา</option></select></label>
-    <label class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="aSame" checked>รวมคอนเทนต์ที่รูปเหมือนกัน</label>
+    <label class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="aSame" checked>รวมคอนเทนต์เดียวกัน</label>
   </div>
   <div class="card panel"><div class="scroll"><table class="stack" id="aTbl"></table></div></div>
 </section>
@@ -241,7 +241,7 @@
     <div class="seg" id="yMode" role="group" aria-label="วิธีนับผล">
       <button type="button" data-ym="posted">ตามเดือนที่โพสต์</button><button type="button" data-ym="ran">ตามเดือนที่ยิง</button>
     </div>
-    <label class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="ySame" checked>รวมโพสต์ที่รูปเหมือนกัน</label>
+    <label class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="ySame" checked>รวมคอนเทนต์เดียวกัน</label>
     <label style="flex:1 1 170px">เรียงตาม<select id="ySort"><option value="buys-">จำนวนจอง มาก → น้อย</option><option value="buys+">จำนวนจอง น้อย → มาก</option><option value="cpb-">งบ/จอง แพง → ถูก</option><option value="cpb+">งบ/จอง ถูก → แพง</option><option value="msgs-">จำนวนทัก มาก → น้อย</option><option value="msgs+">จำนวนทัก น้อย → มาก</option><option value="cpm-">งบ/ทัก แพง → ถูก</option><option value="cpm+">งบ/ทัก ถูก → แพง</option><option value="spend-">ค่าใช้จ่าย มาก → น้อย</option><option value="spend+">ค่าใช้จ่าย น้อย → มาก</option><option value="posted-">วันที่โพสต์ ล่าสุดก่อน</option><option value="posted+">วันที่โพสต์ เก่าสุดก่อน</option></select></label>
   </div>
   <div>
@@ -268,7 +268,7 @@
     <label style="flex:1 1 140px" id="rFromL">ตั้งแต่<input type="date" id="rFrom"></label>
     <label style="flex:1 1 140px" id="rToL">ถึง<input type="date" id="rTo"></label>
     <label style="flex:1 1 150px">สาขา<select id="rBranch"><option value="">ทุกสาขา</option></select></label>
-    <label id="rSameL" class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="rSame" checked>รวมโพสต์ที่รูปเหมือนกัน</label>
+    <label id="rSameL" class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="rSame" checked>รวมคอนเทนต์เดียวกัน</label>
     <label style="flex:1 1 170px">เรียงตาม<select id="rSort">
       <option value="spend-">ค่าใช้จ่าย มาก → น้อย</option><option value="spend+">ค่าใช้จ่าย น้อย → มาก</option><option value="msgs-">จำนวนทัก มาก → น้อย</option><option value="msgs+">จำนวนทัก น้อย → มาก</option><option value="cpm+">งบ/ทัก ถูก → แพง</option><option value="cpm-">งบ/ทัก แพง → ถูก</option><option value="buys-">จำนวนจอง มาก → น้อย</option><option value="buys+">จำนวนจอง น้อย → มาก</option><option value="cpb+">งบ/จอง ถูก → แพง</option><option value="cpb-">งบ/จอง แพง → ถูก</option><option value="first-">ยิงครั้งแรก ล่าสุดก่อน</option><option value="first+">ยิงครั้งแรก เก่าสุดก่อน</option><option value="ads-">จำนวนแอด มาก → น้อย</option><option value="ads+">จำนวนแอด น้อย → มาก</option>
     </select></label>
@@ -459,6 +459,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798470000"></script>
+<script src="app.js?v=1798475000"></script>
 </body>
 </html>
