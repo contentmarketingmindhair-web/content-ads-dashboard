@@ -1305,15 +1305,23 @@ function nearVideos(items) {
   for (const l of Object.values(by)) {
     const near = l.map(() => ({i: -1, n: 999, n2: 999}));   // ตัวใกล้สุดในเพจ/วันเดียวกัน และระยะของอันดับ 2
     const see = (i, j, n) => { const a = near[i]; if (n < a.n) { a.n2 = a.n; a.n = n; a.i = j; } else if (n < a.n2) a.n2 = n; };
+    const eq = l.map(() => []);   // คลิปเทมเพลตที่ยาวเท่ากันและโพสต์ติดกัน
     for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
       if (Math.abs(l[i].d - l[j].d) > VID_DAYS * 864e5) continue;
       const same = l[i].p === l[j].p ? sameClip(l[i].c, l[j].c) : null;
-      if (same) out.push([l[i].k, l[j].k]);
+      if (same && Math.abs(l[i].c.len - 20.05) > .2) out.push([l[i].k, l[j].k]);
+      else if (same) {
+        const n = (l[i].b && l[j].b ? hDiff(l[i].b, l[j].b) : 128) * 100 + Math.abs(l[i].c.at - l[j].c.at);
+        eq[i].push({i: j, n}); eq[j].push({i, n});
+      }
       if (!l[i].b || !l[j].b) continue;
       const n = hDiff(l[i].b, l[j].b);
       if (n <= 48) out.push([l[i].k, l[j].k]);
       if (l[i].p === l[j].p && same !== false) { see(i, j, n); see(j, i, n); }
     }
+    // คลิปรูปรวมจากเทมเพลตยาวราว 20 วินาทีเท่ากันทุกตัว ถ้ามีหลายตัวให้เลือกเฉพาะคู่ที่ภาพใกล้กันที่สุดของทั้งสองฝั่ง
+    const best = eq.map(e => e.reduce((m, x) => !m || x.n < m.n ? x : m, null));
+    best.forEach((x, i) => { if (x && x.i > i && best[x.i].i === i) out.push([l[i].k, l[x.i].k]); });
     near.forEach((a, i) => {
       if (a.i < i || near[a.i].i !== i || a.n <= 48) return;
       const n2 = Math.min(a.n2, near[a.i].n2), max = n2 === 999 ? 64 : n2 - a.n >= 12 ? 88 : 74;
