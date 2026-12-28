@@ -1290,7 +1290,9 @@ const VID_DAYS = 14;
 const isVideo = ({type, url}) => /รีล|วิดีโอ/.test(type || '') || /\/(reel|videos)\//.test(url || '');
 /** เวลาโพสต์ (นาที) และความยาวคลิป (วินาที) จากช่อง vinfo */
 const clipInfo = ({vinfo}) => { const [at, len] = String(vinfo || '').split('|').map(Number); return at && len ? {at, len} : null; };
-/** เพจและแคปชันเดียวกัน: ยาวเท่ากันและโพสต์ห่างกันไม่เกิน 14 นาที = คลิปเดียวกันแม้ภาพปกคนละมุม, ยาวต่างกันชัด = คนละคลิป (false), บอกไม่ได้ = null */
+/** คลิปรูปรวมจากเทมเพลต ยาวราว 20 วินาทีเท่ากันทุกตัว ความยาวจึงบอกไม่ได้ว่าเป็นคลิปเดียวกัน */
+const isTmpl = c => Math.abs(c.len - 20.05) <= .2;
+/** เพจและวันเดียวกัน: ยาวเท่ากันและโพสต์ห่างกันไม่เกิน 14 นาที = คลิปเดียวกันแม้ภาพปกคนละมุม, ยาวต่างกันชัด = คนละคลิป (false), บอกไม่ได้ = null */
 function sameClip(a, b) {
   if (!a || !b) return null;
   const d = Math.abs(a.len - b.len), t = Math.abs(a.at - b.at);
@@ -1300,7 +1302,10 @@ function sameClip(a, b) {
  *  ต่างไม่เกิน 48 จุด = คลิปเดียวกัน (โพสต์ห่างกันได้ 14 วัน), คนละลูกค้าเริ่มพบที่ราว 65 จุดขึ้นไป
  *  ระหว่างนั้นรับเฉพาะคู่ในเพจและวันเดียวกันที่ใกล้กันที่สุดของทั้งสองฝั่ง */
 function nearVideos(items) {
-  const out = [], by = {};
+  const out = [], by = {}, day = {};
+  // เพจและวันเดียวกัน ไม่ดูแคปชัน (บางโพสต์ไม่มีแคปชันหรือพิมพ์ต่างกันนิดหน่อย) ยกเว้นคลิปเทมเพลตที่ยาวเท่ากันทุกตัว
+  for (const x of items) { const c = x.date && isVideo(x) && clipInfo(x); if (c && !isTmpl(c)) { const d = x.page + '|' + x.date; (day[d] = day[d] || []).push({k: x.k, c}); } }
+  for (const l of Object.values(day)) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) if (sameClip(l[i].c, l[j].c)) out.push([l[i].k, l[j].k]);
   for (const x of items) if (x.date && isVideo(x) && (x.h || clipInfo(x))) { const t = String(x.title || '').replace(/[\s"“”]+/g, ''); if (t) (by[t] = by[t] || []).push({k: x.k, b: x.h ? hBits(x.h) : null, c: clipInfo(x), d: Date.parse(x.date), p: x.page + '|' + x.date}); }
   for (const l of Object.values(by)) {
     const near = l.map(() => ({i: -1, n: 999, n2: 999}));   // ตัวใกล้สุดในเพจ/วันเดียวกัน และระยะของอันดับ 2
@@ -1309,8 +1314,7 @@ function nearVideos(items) {
     for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
       if (Math.abs(l[i].d - l[j].d) > VID_DAYS * 864e5) continue;
       const same = l[i].p === l[j].p ? sameClip(l[i].c, l[j].c) : null;
-      if (same && Math.abs(l[i].c.len - 20.05) > .2) out.push([l[i].k, l[j].k]);
-      else if (same) {
+      if (same && isTmpl(l[i].c)) {
         const n = (l[i].b && l[j].b ? hDiff(l[i].b, l[j].b) : 128) * 100 + Math.abs(l[i].c.at - l[j].c.at);
         eq[i].push({i: j, n}); eq[j].push({i, n});
       }
