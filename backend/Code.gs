@@ -2072,18 +2072,18 @@ function yearAdsUnit_(acc, month) {
   }));
   return false;
 }
-/** ถาม Post ID ทีละ 100 แอด จำแอดล่าสุดที่ถามแล้ว (st.story.last) ถ้า Meta ให้พักหรือหมดเวลา รอบหน้าทำต่อจากจุดเดิม */
+/** ถาม Post ID ทีละ 100 แอด เริ่มจากแอดที่ใช้เงินมาก แอดที่ถามแล้วไม่มีโพสต์ใส่ '-' ไว้ ถ้า Meta ให้พักหรือหมดเวลา รอบหน้าทำแค่ที่ยังว่าง */
 function yearStoryUnit_(acc, st, left) {
-  if (!st.story || st.story.k !== acc.id) st.story = { k: acc.id, last: '', t: 0 };
-  const c = st.story, toks = tokens_(), byAd = {}, known = {}, done = [], from = c.last;
+  if (!st.story || st.story.k !== acc.id) st.story = { k: acc.id, t: 0 };
+  const c = st.story, toks = tokens_(), byAd = {}, known = {}, done = [], spend = {};
   rows_('AdMonths').forEach(function (r) {
     const id = str_(r.ad_id), sid = str_(r.story_id), m = str_(r.month).slice(0, 7);
     if (sid) known[id] = sid;
-    else if (str_(r.ad_account_id) === acc.id && m >= st.from && m <= st.to) (byAd[id] = byAd[id] || []).push(r);
+    else if (str_(r.ad_account_id) === acc.id && m >= st.from && m <= st.to) { (byAd[id] = byAd[id] || []).push(r); spend[id] = (spend[id] || 0) + num_(r.spend); }
   });
   const put = function (id, sid) { byAd[id].forEach(function (r) { r.story_id = sid; r.page_id = yearAdPage_(acc, sid); r.updated_at = now_(); done.push(r); }); };
   Object.keys(byAd).forEach(function (id) { if (known[id]) { put(id, known[id]); delete byAd[id]; } });
-  const ids = Object.keys(byAd).filter(function (id) { return id > c.last; }).sort();
+  const ids = Object.keys(byAd).sort(function (a, b) { return spend[b] - spend[a]; });
   let i = 0, err = null;
   while (i < ids.length && left() > 0) {
     const part = ids.slice(i, i + 100), need = {}; part.forEach(function (id) { need[id] = 1; });
@@ -2093,7 +2093,7 @@ function yearStoryUnit_(acc, st, left) {
       if (status) flt.push({ field: 'effective_status', operator: 'IN', value: [status] });
       graph_('act_' + acc.id + '/ads', { fields: 'id,creative{effective_object_story_id}', limit: 100, filtering: JSON.stringify(flt) }, toks[c.t]).forEach(function (a) {
         const sid = a.creative && a.creative.effective_object_story_id || ''; if (!need[a.id]) return;
-        delete need[a.id]; if (sid) put(a.id, sid);
+        delete need[a.id]; put(a.id, sid || '-');
       });
     };
     try {
@@ -2101,10 +2101,11 @@ function yearStoryUnit_(acc, st, left) {
       // แอดเก่าที่เก็บถาวรหรือลบแล้ว Meta ไม่ส่งมาให้ถ้าไม่ระบุสถานะ ถ้าขอไม่ได้ก็ยังนับผลแอด แค่จะไม่รู้ว่าเป็นโพสต์ไหน
       ['ARCHIVED', 'DELETED'].forEach(function (x) { try { ask(x); } catch (e) { if (YEAR_RATE_RE.test(e.message)) throw e; } });
     } catch (e) { err = e; break; }
-    c.last = part[part.length - 1]; i += 100;
+    Object.keys(need).forEach(function (id) { put(id, '-'); });
+    i += 100;
   }
   yearSaveAds_(done);
-  if (c.last !== from) st.waits = 0;   // คืบหน้าอยู่ ไม่นับว่าติดเพดานซ้ำ
+  if (i) st.waits = 0;   // คืบหน้าอยู่ ไม่นับว่าติดเพดานซ้ำ
   if (err) throw err;
   if (i < ids.length) return true;
   delete st.story;
@@ -2185,12 +2186,13 @@ function yearReport(year) {
   const agg = {}, posts = {}, yearsSeen = {};
   rows_('AdMonths').forEach(function (r) {
     const m = str_(r.month).slice(0, 7); yearsSeen[m.slice(0, 4)] = 1;
-    const sp = num_(r.spend), mg = num_(r.msgs), by = num_(r.buys), sid = str_(r.story_id), ad = str_(r.ad_id);
+    const sp = num_(r.spend), mg = num_(r.msgs), by = num_(r.buys), ad = str_(r.ad_id), sid = str_(r.story_id).replace(/^-$/, '');
     if (m.slice(0, 4) !== year || !(sp || mg || by)) return;
-    const cid = match(ad, r.ad_name, sid) || (sid && byTail[tail(sid)]) || (sid ? sid : 'AD:' + ad), b = br(r.page_id), k = cid + '|' + b + '|' + m;
+    // แอดที่ยังไม่รู้โพสต์รวมเป็นบรรทัดเดียว (กระดาน A มีหลายหมื่นแอด แยกทีละตัวหน้าเว็บจะหนักเกินไป)
+    const cid = match(ad, r.ad_name, sid) || (sid && byTail[tail(sid)]) || sid || 'NOPOST', b = br(r.page_id), k = cid + '|' + b + '|' + m;
     const a = agg[k] || (agg[k] = [cid, b, +m.slice(5, 7), 0, 0, 0]);
     a[3] += sp; a[4] += mg; a[5] += by;
-    if (!posts[cid]) posts[cid] = meta[cid] || { id: cid, code: '', title: str_(r.ad_name, 160), url: '', img: '', date: '', type: '', h: '', own: 0 };
+    if (!posts[cid]) posts[cid] = meta[cid] || { id: cid, code: '', title: cid === 'NOPOST' ? 'แอดที่ยังจับคู่กับโพสต์ไม่ได้ (รวมทุกตัว)' : str_(r.ad_name, 160), url: '', img: '', date: '', type: '', h: '', own: 0 };
   });
   yearsSeen[year] = 1;
   return { year: year, years: Object.keys(yearsSeen).sort().reverse(), today: today, posts: posts, count: count, sync: yearProgress_(),
