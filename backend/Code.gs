@@ -69,14 +69,14 @@ function fixPageAliases() {
 const SH = {
   Pages:     ['page_id', 'page_name', 'short', 'ad_account_id', 'active'],
   Contents:  ['code', 'created_at', 'date', 'page_id', 'type', 'title', 'product', 'url', 'post_id', 'by', 'note',
-              'status', 'ad_ids', 'pick', 'brief', 'source', 'updated_at', 'updated_by', 'thumb', 'media_id', 'ihash'],
+              'status', 'ad_ids', 'pick', 'brief', 'source', 'updated_at', 'updated_by', 'thumb', 'media_id', 'ihash', 'vinfo'],   // vinfo = เวลาโพสต์ (นาที)|ความยาววิดีโอ (วินาที) ใช้จับกลุ่มคลิปเดียวกัน
   AdStats:   ['key', 'date', 'month', 'ad_account_id', 'page_id', 'ad_id', 'ad_name', 'story_id', 'code',
               'spend', 'msgs', 'bookings', 'source', 'updated_at', 'buys', 'campaign'],   // buys = จำนวนซื้อ (ครั้ง) ที่กระดานแอดนับ
   Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
   Posts:     ['story_id', 'page_id', 'created', 'title', 'picture', 'url', 'status', 'updated_at', 'ihash'],
   // ผลงานทั้งปี: ผลแอดรวมต่อแอดต่อเดือน (ไม่เก็บรายวัน ไม่งั้นชีตใหญ่เกินไป) และโพสต์ย้อนหลังของทุกเพจ
   AdMonths:  ['key', 'month', 'ad_account_id', 'page_id', 'ad_id', 'ad_name', 'story_id', 'spend', 'msgs', 'buys', 'updated_at'],
-  YearPosts: ['post_id', 'page_id', 'date', 'type', 'title', 'url', 'picture', 'status', 'updated_at', 'ihash'],
+  YearPosts: ['post_id', 'page_id', 'date', 'type', 'title', 'url', 'picture', 'status', 'updated_at', 'ihash', 'vinfo'],
   PIN:       ['name', 'team', 'pin', 'owner'],
   Types:     ['name', 'added_by', 'added_at'],
   Log:       ['at', 'who', 'action', 'detail'],
@@ -219,7 +219,7 @@ function contentOut_(r) {
     code: str_(r.code), created_at: str_(r.created_at), date: str_(r.date), page_id: str_(r.page_id), type: str_(r.type),
     title: str_(r.title), product: str_(r.product), url: str_(r.url), post_id: str_(r.post_id), by: str_(r.by), note: str_(r.note),
     status: str_(r.status) || 'รอยิงแอด', ad_ids: str_(r.ad_ids), pick: String(r.pick).toUpperCase() === 'TRUE', brief: brief,
-    source: str_(r.source), updated_at: str_(r.updated_at), updated_by: str_(r.updated_by), thumb: str_(r.thumb, 2000), ihash: str_(r.ihash, 64)
+    source: str_(r.source), updated_at: str_(r.updated_at), updated_by: str_(r.updated_by), thumb: str_(r.thumb, 2000), ihash: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40)
   };
 }
 // สร้างตัวจับคู่ แอด → รหัสคอนเทนต์ (จาก Ad ID ที่ผูกไว้ / Post ID ของแอด / รหัสในชื่อแอด)
@@ -1860,7 +1860,7 @@ function adReport(from, to, posted) {
   contents.forEach(function (c) {
     [c.code, c.post_id ? 'POST:' + c.post_id : ''].forEach(function (k) {
       if (!k || !want[k] || codes[k]) return;
-      codes[k] = { code: c.code, title: str_(c.title, 200), url: str_(c.url, 500) };
+      codes[k] = { code: c.code, title: str_(c.title, 200), url: str_(c.url, 500), vinfo: c.vinfo };
       if (/^https:/.test(c.thumb)) imgs[k] = c.thumb;
     });
   });
@@ -1883,6 +1883,7 @@ function adReport(from, to, posted) {
     if (str_(y.status) === 'page') own[k] = 1;
     if (!dates[k] && ymd_(y.date)) dates[k] = ymd_(y.date);
     if (!codes[k] && (str_(y.title) || str_(y.url))) codes[k] = { code: '', title: str_(y.title, 200) || adName[k] || '', url: str_(y.url, 500) };
+    if (codes[k] && !codes[k].vinfo) codes[k].vinfo = str_(y.vinfo, 40);
     if (/^https:/.test(str_(y.picture)) && (!imgs[k] || !isCachedImg_(imgs[k]))) imgs[k] = str_(y.picture, 2000);
     if (!hashes[k] && str_(y.ihash)) hashes[k] = str_(y.ihash, 64);
   });
@@ -1917,7 +1918,7 @@ function oldPosts(month) {
     const id = str_(r.post_id), t = tail(id), d = ymd_(r.date);
     if (!id || seen[t] || str_(r.status) !== 'page' || !d || (month ? d.slice(0, 7) !== month : d < YEAR_START)) return;
     seen[t] = 1;
-    posts.push({ post_id: id, page_id: mainPage_(r.page_id), date: d, type: str_(r.type), title: str_(r.title, 200), url: str_(r.url, 500), thumb: str_(r.picture, 2000), ihash: str_(r.ihash, 64) });
+    posts.push({ post_id: id, page_id: mainPage_(r.page_id), date: d, type: str_(r.type), title: str_(r.title, 200), url: str_(r.url, 500), thumb: str_(r.picture, 2000), ihash: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40) });
   });
   return { month: month, posts: posts };
 }
@@ -2044,7 +2045,7 @@ function continueYear(e) {
       }
       let more = false;
       try {
-        if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m) : u.k === 'story' ? yearStoryUnit_(u.a, st, left) : u.k === 'fill' ? yearFill_(left, toks) : yearRelink_(left, toks) || yearThumbs_(left);
+        if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m) : u.k === 'story' ? yearStoryUnit_(u.a, st, left) : u.k === 'fill' ? yearFill_(left, toks) : yearRelink_(left, toks) || videoInfo_(left, toks) || yearThumbs_(left);
       } catch (e) {
         const msg = str_(e && e.message, 200);
         console.log(u.label + ' ' + (u.m || '') + ': ' + msg);
@@ -2067,6 +2068,60 @@ function continueYear(e) {
     yearBump_();
   }
 }
+/** เติมเวลาโพสต์และความยาววิดีโอ (ช่อง vinfo) ให้โพสต์วิดีโอที่ยังไม่มี คืน true ถ้ายังไม่หมด ("-" = Meta ไม่ให้ข้อมูล) */
+function videoInfo_(left, toks) {
+  let late = false;
+  ['Contents', 'YearPosts'].forEach(function (name) {
+    if (late) return;
+    ensureHeaders_(name);
+    const by = {}; let got = {}, buf = 0;
+    rows_(name).forEach(function (r) {
+      const id = str_(r.post_id);
+      if (!/^\d+_\d+$/.test(id) || str_(r.vinfo) || !/รีล|วิดีโอ/.test(str_(r.type)) && !/\/(reel|videos)\//.test(str_(r.url, 500))) return;
+      const pid = id.split('_')[0]; (by[pid] = by[pid] || []).push(id);
+    });
+    const flush = function () {
+      if (!Object.keys(got).length) return;
+      const lock = LockService.getScriptLock(); lock.waitLock(60000);
+      try {
+        const s = sheet_(name), H = SH[name], m = s.getLastRow() - 1;
+        const ids = s.getRange(2, H.indexOf('post_id') + 1, m, 1).getValues(), rg = s.getRange(2, H.indexOf('vinfo') + 1, m, 1), v = rg.getValues();
+        ids.forEach(function (r, i) { const x = got[str_(r[0])]; if (x) v[i][0] = x; });
+        rg.setNumberFormat('@').setValues(v);
+      } finally { lock.releaseLock(); }
+      got = {}; buf = 0;
+    };
+    try {
+      Object.keys(by).forEach(function (pid) {
+        const tk = yearToken_(pid, toks); if (!tk) return;
+        for (let j = 0; j < by[pid].length; j += 40) {
+          if (left() <= 0) { late = true; return; }
+          const part = by[pid].slice(j, j + 40), at = {}, vid = {};
+          yearBatch_(part, '?fields=' + encodeURIComponent('created_time,attachments{target{id}}'), tk).forEach(function (b, k) {
+            if (b === undefined) return;   // Meta ตอบไม่ทัน รอบหน้าถามใหม่
+            const a = b && b.attachments && b.attachments.data && b.attachments.data[0], t = a && a.target && str_(a.target.id);
+            if (!b || b.error || !b.created_time || !t) { got[part[k]] = '-'; return; }
+            at[part[k]] = Math.round(Date.parse(b.created_time) / 60000); vid[part[k]] = t;
+          });
+          const ids = Object.keys(vid);
+          if (ids.length) yearBatch_(ids.map(function (id) { return vid[id]; }), '?fields=length', tk).forEach(function (b, k) {
+            if (b === undefined) return;
+            got[ids[k]] = at[ids[k]] + '|' + (b && num_(b.length) ? num_(b.length).toFixed(2) : '');
+          });
+          if ((buf += part.length) >= 400) flush();
+          Utilities.sleep(300);
+        }
+      });
+    } finally { flush(); }
+  });
+  return late;
+}
+/** กดจากหน้า Apps Script เพื่อเติม vinfo ทันที */
+function videoInfoNow() {
+  yearSheet_('YearPosts');
+  const t0 = Date.now(), late = videoInfo_(function () { return YEAR_RUN_MS - (Date.now() - t0); }, {});
+  console.log(late ? 'ยังไม่หมด กดอีกครั้ง' : 'ครบแล้ว');
+}
 function yearToken_(pid, toks) { if (toks[pid] === undefined) { try { toks[pid] = pageToken_(pid); } catch (e) { toks[pid] = ''; } } return toks[pid]; }
 /** บันทึกโพสต์ลง YearPosts โดยคงรูปที่เก็บถาวรแล้วและรหัสรูปเดิมไว้ */
 function yearPutPosts_(list) {
@@ -2076,7 +2131,7 @@ function yearPutPosts_(list) {
     const old = {}; rows_('YearPosts').forEach(function (r) { old[str_(r.post_id)] = r; });
     list.forEach(function (o) {
       const x = old[o.post_id]; o.updated_at = now_();
-      if (x) { o.ihash = str_(x.ihash, 64); if (isCachedImg_(x.picture)) o.picture = str_(x.picture, 2000); }
+      if (x) { o.ihash = str_(x.ihash, 64); o.vinfo = str_(x.vinfo, 40); if (isCachedImg_(x.picture)) o.picture = str_(x.picture, 2000); }
     });
     upsertRows_('YearPosts', list, true);
   } finally { lock.releaseLock(); }
@@ -2313,7 +2368,7 @@ function yearReport(year) {
   const br = function (pid) { return names[mainPage_(pid)] || 'ไม่ระบุสาขา'; }, tail = function (id) { return id.split('_').pop(); };
   const tally = function (date, pid) { if (date.slice(0, 4) !== year || date > today) return; const k = date.slice(0, 7) + '|' + br(pid); count[k] = (count[k] || 0) + 1; };
   contents.forEach(function (c) {
-    meta[c.code] = { id: c.post_id || c.code, code: c.code, title: str_(c.title, 160), url: c.url, img: c.thumb, date: c.date, type: c.type, h: c.ihash, own: 1 };
+    meta[c.code] = { id: c.post_id || c.code, code: c.code, title: str_(c.title, 160), url: c.url, img: c.thumb, date: c.date, type: c.type, h: c.ihash, vinfo: c.vinfo, own: 1 };
     if (c.post_id) byTail[tail(c.post_id)] = c.code;
     tally(c.date, c.page_id);
   });
@@ -2321,7 +2376,7 @@ function yearReport(year) {
     const id = str_(r.post_id), t = tail(id), date = ymd_(r.date), own = str_(r.status) === 'page';
     if (!id || byTail[t]) return;   // มีในบันทึกคอนเทนต์แล้ว
     byTail[t] = id;
-    meta[id] = { id: id, code: '', title: str_(r.title, 160), url: str_(r.url), img: str_(r.picture, 2000), date: date, type: str_(r.type), h: str_(r.ihash, 64), own: own ? 1 : 0 };
+    meta[id] = { id: id, code: '', title: str_(r.title, 160), url: str_(r.url), img: str_(r.picture, 2000), date: date, type: str_(r.type), h: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40), own: own ? 1 : 0 };
     if (own) tally(date, r.page_id);
   });
   const agg = {}, posts = {}, yearsSeen = {};
