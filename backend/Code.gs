@@ -1820,7 +1820,8 @@ function adReport(from, to, posted) {
   if (hasYear && (!min || min > YEAR_START + '-01')) min = YEAR_START + '-01';
   if (old && !posted) { from = from.slice(0, 8) + '01'; if (to && to.slice(0, 7) < dayM) to = monthEnd_(to.slice(0, 7)); }
   // โหมดคอนเทนต์ใหม่: เลือกคอนเทนต์ตามวันที่โพสต์ใน [from, to] แต่นับผลแอดตั้งแต่ from จนถึงล่าสุด
-  const sFrom = old ? dayM + '-01' : from, sTo = posted ? '9999-12-31' : to;
+  // และเริ่มอ่านจากต้นเดือนเสมอ เพื่อให้ยอดรวมทั้งเดือน (monthAll) ครบเดือน
+  const sFrom = old ? dayM + '-01' : posted && from ? from.slice(0, 8) + '01' : from, sTo = posted ? '9999-12-31' : to;
   let lo = -1, hi = -1;
   ds.forEach(function (d, i) { if (d && !(sFrom && d < sFrom) && !(sTo && d > sTo)) { if (lo < 0) lo = i; hi = i; } });
   const stats = lo < 0 ? [] : sh.getRange(2 + lo, 1, hi - lo + 1, H.length).getValues().map(function (r) {
@@ -1830,7 +1831,7 @@ function adReport(from, to, posted) {
   // โพสต์ย้อนหลัง: ใช้เมื่อดูช่วงก่อนที่จะมีบันทึกคอนเทนต์
   const yp = {}, tail = function (id) { return id.split('_').pop(); };
   if (old) rows_('YearPosts').forEach(function (r) { const id = str_(r.post_id); if (id && !yp[tail(id)]) yp[tail(id)] = r; });
-  const agg = {}, adName = {};
+  const agg = {}, adName = {}, monthAll = {};   // monthAll: สาขา -> เดือน -> [ค่าแอด, ทัก, จอง, ค่าแอดที่ไม่รู้วันโพสต์] ของทุกแอด ใช้กระทบยอด
   // d = วันที่ของแถว (ผลรายเดือนมีแค่เดือน yyyy-mm)
   const add = function (r, d, pid) {
     const adId = str_(r.ad_id), sid = str_(r.story_id).replace(/^-$/, ''), code = str_(r.code) || match(adId, r.ad_name, sid);
@@ -1841,6 +1842,12 @@ function adReport(from, to, posted) {
     a.spend += sp; a.msgs += mg; a.buys += bk;
     if (sp > 0 || mg > 0 || bk > 0) { if (!a.first || d < a.first) a.first = d; if (d > a.last) a.last = d; }
     if (adId) a.ads[adId] = 1;
+    if (posted && (sp || mg || bk)) {
+      const m = d.slice(0, 7), mo = a.mo || (a.mo = {}), x = mo[m] || (mo[m] = [0, 0, 0, {}]);
+      x[0] += sp; x[1] += mg; x[2] += bk; if (adId) x[3][adId] = 1;
+      const b = monthAll[a.branch] || (monthAll[a.branch] = {}), t = b[m] || (b[m] = [0, 0, 0, 0]);
+      t[0] += sp; t[1] += mg; t[2] += bk;
+    }
     if (!code && !adName[cid]) adName[cid] = str_(r.ad_name, 200);
   };
   stats.forEach(function (r, i) {
@@ -1852,7 +1859,9 @@ function adReport(from, to, posted) {
     if (m >= from.slice(0, 7) && m < dayM && (posted || !to || m <= to.slice(0, 7))) add(r, m, mainPage_(r.page_id));
   });
   let rows = Object.keys(agg).map(function (k) {
-    const a = agg[k]; a.ads = Object.keys(a.ads).length; a.spend = Math.round(a.spend * 100) / 100; return a;
+    const a = agg[k]; a.ads = Object.keys(a.ads).length; a.spend = Math.round(a.spend * 100) / 100;
+    Object.keys(a.mo || {}).forEach(function (m) { const x = a.mo[m]; x[0] = Math.round(x[0] * 100) / 100; x[3] = Object.keys(x[3]).length; });
+    return a;
   }).filter(function (a) { return a.first; });
   // ชื่อ ลิงก์ และรูปของคอนเทนต์จากแท็บ Contents
   const want = {}; rows.forEach(function (r) { want[r.cid] = 1; });
@@ -1893,7 +1902,7 @@ function adReport(from, to, posted) {
   if (posted) {
     unknown = { rows: 0, spend: 0 };
     rows = rows.filter(function (r) {
-      if (!r.posted) { unknown.rows++; unknown.spend += r.spend; return false; }
+      if (!r.posted) { unknown.rows++; unknown.spend += r.spend; Object.keys(r.mo || {}).forEach(function (m) { monthAll[r.branch][m][3] += r.mo[m][0]; }); return false; }
       return r.posted >= from && r.posted <= to;
     });
     unknown.spend = Math.round(unknown.spend);
@@ -1906,7 +1915,7 @@ function adReport(from, to, posted) {
     [imgs, codes, hashes].forEach(function (o) { Object.keys(o).forEach(function (k) { if (!keep[k]) delete o[k]; }); });
   }
   const props = PropertiesService.getScriptProperties();
-  return { from: from, to: to, min: min, max: max, dayFrom: hasYear ? dayM + '-01' : min, monthly: old, rows: rows, imgs: imgs, codes: codes, hashes: hashes, posted: !!posted, unknown: unknown, updated: props.getProperty('LAST_SYNC') || '' };
+  return { from: from, to: to, min: min, max: max, dayFrom: hasYear ? dayM + '-01' : min, monthly: old, rows: rows, imgs: imgs, codes: codes, hashes: hashes, posted: !!posted, unknown: unknown, monthAll: posted ? monthAll : null, updated: props.getProperty('LAST_SYNC') || '' };
 }
 /** โพสต์บนเพจที่ดึงย้อนหลังไว้และไม่มีในบันทึกคอนเทนต์ (ใช้แสดงในเมนูบันทึกคอนเทนต์ ดูได้อย่างเดียว) month ว่าง = ทุกเดือน */
 function oldPosts(month) {

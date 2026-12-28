@@ -537,3 +537,13 @@ body.lnbg main{padding-top:24px}
 .ysp i.z{background:var(--line)}
 @media(max-width:600px){.ybar{display:none}#yMode{display:flex;flex:1 1 100%}#yMode button{flex:1}}
 @media(max-width:600px){#yMon th,#yMon td{padding-inline:8px;white-space:nowrap}#yMon td:first-child,#yMon th:first-child{position:sticky;left:0;z-index:2;background:var(--card);box-shadow:1px 0 0 var(--line)}}
+
+/* คอนเทนต์ใหม่: ยอดแยกตามเดือนที่ยิง */
+#rMo .mbtn,#rRec .mbtn,#rTbl .mbtn{all:unset;cursor:pointer;font-weight:600;color:var(--acc)}
+#rTbl .mbtn{font-size:12px;padding-block:4px}
+#rMo .mbtn:focus-visible,#rTbl .mbtn:focus-visible{outline:2px solid var(--acc);outline-offset:3px;border-radius:4px}
+#rMo tr.on td{background:var(--acc-soft)}
+#rRecBox{margin:12px 0}#rRecBox summary{cursor:pointer;font-weight:600;padding-block:6px}
+.rmo{display:grid;grid-template-columns:repeat(6,auto);gap:4px 16px;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--soft);font-variant-numeric:tabular-nums}
+.rmo b{font-size:12px;font-weight:500;color:var(--mute)}.rmo>:not(:nth-child(6n+1)){text-align:end}
+@media(max-width:600px){#rMo th,#rMo td,#rRec th,#rRec td{padding-inline:8px;white-space:nowrap}#rMo td:first-child,#rMo th:first-child,#rRec td:first-child,#rRec th:first-child{position:sticky;left:0;background:var(--card);box-shadow:1px 0 0 var(--line)}#rMo tr.on td:first-child{background:var(--acc-soft)}.stack .rdet td{padding-inline-start:0}.stack .rdet td::before{display:none}.rmo{gap:4px 6px;font-size:12px;padding:8px}}

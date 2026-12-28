@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798486000">
+<link rel="stylesheet" href="style.css?v=1798490000">
 </head>
 <body>
 <header><div class="wrap">
@@ -276,6 +276,12 @@
   <h1 id="rHead">ผลแอดรายคอนเทนต์</h1>
   <p class="sub" id="rSub">กำลังโหลด…</p>
   <div class="kpis" id="rKpis"></div>
+  <div class="card panel" id="rMoBox" hidden>
+    <h2>ยอดแยกตามเดือนที่ยิง</h2>
+    <p class="mute" id="rMoSub" style="margin:0 0 8px"></p>
+    <div class="scroll"><table id="rMo"></table></div>
+    <details id="rRecBox" open><summary>กระทบยอดกับค่าแอดทั้งเดือน</summary><div class="scroll"><table id="rRec"></table></div></details>
+  </div>
   <div class="card panel">
     <h2 id="rTblHead">ทุกคอนเทนต์</h2>
     <div class="scroll"><table class="stack" id="rTbl"></table></div>
@@ -459,6 +465,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798486000"></script>
+<script src="app.js?v=1798490000"></script>
 </body>
 </html>
