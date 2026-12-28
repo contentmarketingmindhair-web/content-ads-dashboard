@@ -74,6 +74,9 @@ const SH = {
               'spend', 'msgs', 'bookings', 'source', 'updated_at', 'buys', 'campaign'],   // buys = จำนวนซื้อ (ครั้ง) ที่กระดานแอดนับ
   Audiences: ['ad_account_id', 'id', 'name', 'kind', 'updated_at'],
   Posts:     ['story_id', 'page_id', 'created', 'title', 'picture', 'url', 'status', 'updated_at', 'ihash'],
+  // ผลงานทั้งปี: ผลแอดรวมต่อแอดต่อเดือน (ไม่เก็บรายวัน ไม่งั้นชีตใหญ่เกินไป) และโพสต์ย้อนหลังของทุกเพจ
+  AdMonths:  ['key', 'month', 'ad_account_id', 'page_id', 'ad_id', 'ad_name', 'story_id', 'spend', 'msgs', 'buys', 'updated_at'],
+  YearPosts: ['post_id', 'page_id', 'date', 'type', 'title', 'url', 'picture', 'status', 'updated_at', 'ihash'],
   PIN:       ['name', 'team', 'pin', 'owner'],
   Types:     ['name', 'added_by', 'added_at'],
   Log:       ['at', 'who', 'action', 'detail'],
@@ -421,8 +424,13 @@ function updateAd(code, patch) {
 
 // ---------------- ผลแอด: กรอกเอง / CSV / Meta ----------------
 function upsertStats_(list) {
-  const s = sheet_('AdStats'), h = SH.AdStats;
-  ensureHeaders_('AdStats');
+  list.forEach(function (o) { o.month = o.month || String(o.date).slice(0, 7); o.updated_at = now_(); });
+  return upsertRows_('AdStats', list);
+}
+/** เพิ่มหรือแก้แถวตามกุญแจในคอลัมน์แรก  asText = เก็บทุกช่องเป็นข้อความ (กัน ID ยาวและเดือนถูกแปลงเป็นตัวเลข/วันที่) */
+function upsertRows_(name, list, asText) {
+  const s = sheet_(name), h = SH[name];
+  ensureHeaders_(name);
   const n = s.getLastRow() - 1;
   const data = n > 0 ? s.getRange(2, 1, n, h.length).getValues() : [];
   const idx = {};
@@ -430,18 +438,18 @@ function upsertStats_(list) {
   let added = 0, changed = 0;
   const hit = [];
   list.forEach(function (o) {
-    o.month = o.month || String(o.date).slice(0, 7);
-    o.updated_at = now_();
-    const row = toRow_('AdStats', o);
-    if (idx[o.key] !== undefined) { data[idx[o.key]] = row; changed++; }
-    else { idx[o.key] = data.length; data.push(row); added++; }
-    hit.push(idx[o.key]);
+    const row = toRow_(name, o), key = String(row[0]);
+    if (idx[key] !== undefined) { data[idx[key]] = row; changed++; }
+    else { idx[key] = data.length; data.push(row); added++; }
+    hit.push(idx[key]);
   });
   // เขียนเฉพาะช่วงแถวที่เปลี่ยน (ช่วงที่ห่างกันไม่เกิน 500 แถวเขียนรวมกัน) เขียนทั้งแท็บช้าเกินไปเมื่อมีหลายหมื่นแถว
   hit.sort(function (a, b) { return a - b; });
   for (let i = 0; i < hit.length;) {
     let j = i; while (j + 1 < hit.length && hit[j + 1] - hit[j] <= 500) j++;
-    s.getRange(hit[i] + 2, 1, hit[j] - hit[i] + 1, h.length).setValues(data.slice(hit[i], hit[j] + 1));
+    const rg = s.getRange(hit[i] + 2, 1, hit[j] - hit[i] + 1, h.length);
+    if (asText) rg.setNumberFormat('@');
+    rg.setValues(data.slice(hit[i], hit[j] + 1));
     i = j + 1;
   }
   return { added: added, changed: changed };
@@ -1308,11 +1316,12 @@ function hourlyPosts() {
   warmCache();
 }
 function installNightlySync() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts', 'yearNightly'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('hourlyPosts').timeBased().everyMinutes(15).create();
   ScriptApp.newTrigger('nightlySync').timeBased().atHour(4).everyDays(1).inTimezone('Asia/Bangkok').create();
   // ข้อมูลโพสต์ที่ยิงแอด (วันที่โพสต์ รูป) แยกรอบ เพราะรวมกันอาจเกินเวลา 6 นาทีของ Apps Script
   ScriptApp.newTrigger('refreshPosts').timeBased().atHour(6).everyDays(1).inTimezone('Asia/Bangkok').create();
+  ScriptApp.newTrigger('yearNightly').timeBased().atHour(5).everyDays(1).inTimezone('Asia/Bangkok').create();
 }
 
 // ---------------- โพสต์ใหม่จากเว็บ (อัปโหลดไฟล์ + โพสต์ลงหลายเพจ) ----------------
@@ -1868,6 +1877,292 @@ function adReport(from, to, posted) {
   return { from: from, to: to, min: min, max: max, rows: rows, imgs: imgs, codes: codes, hashes: hashes, posted: !!posted, unknown: unknown, updated: props.getProperty('LAST_SYNC') || '' };
 }
 
+// ---------------- ผลงานทั้งปี (โพสต์ + ผลแอดย้อนหลังตั้งแต่ 1 ม.ค.) ----------------
+// จำนวนจองในส่วนนี้นับจากจำนวนครั้งที่ซื้อ (buys) ไม่ใช่มูลค่าการซื้อ เพราะบางเดือน (เม.ย., ส.ค.–พ.ย. 2026)
+// มีคำสั่งซื้อที่ใส่ราคาจริงแทน 1 บาท ถ้านับจากมูลค่าจะได้จำนวนจองสูงเกินจริงหลายเท่า
+const YEAR_START = '2026-01';
+const YEAR_RUN_MS = 4 * 60 * 1000;          // ต่อรอบ (Apps Script ให้รันได้ไม่เกิน 6 นาที)
+const YEAR_DAY_MS = 40 * 60 * 1000;         // ต่อวัน (Google ให้ตัวตั้งเวลารันรวม 90 นาที/วัน เหลือไว้ให้งานประจำ)
+const YEAR_SPLIT_RE = /reduce the amount of data|unknown error|timed? ?out|ไม่ตอบกลับ|service temporarily/i;
+const YEAR_RATE_RE = /request limit|too many calls|rate limit|limit reached/i;
+
+function yearSheet_(name) {
+  let s = ss_().getSheetByName(name);
+  if (!s) {
+    s = ss_().insertSheet(name);
+    s.getRange('A:Z').setNumberFormat('@');
+    s.getRange(1, 1, 1, SH[name].length).setValues([SH[name]]).setFontWeight('bold');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+function monthEnd_(m) { return m + '-' + ('0' + new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate()).slice(-2); }
+function monthsBetween_(a, b) {
+  const out = []; let y = +a.slice(0, 4), m = +a.slice(5, 7);
+  for (let k = y + '-' + ('0' + m).slice(-2); k <= b; k = y + '-' + ('0' + m).slice(-2)) { out.push(k); if (++m > 12) { m = 1; y++; } }
+  return out;
+}
+function yearState_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('YEAR_SYNC') || 'null'); } catch (e) { return null; } }
+function yearSave_(st) { PropertiesService.getScriptProperties().setProperty('YEAR_SYNC', JSON.stringify(st)); }
+/** ตั้งรอบถัดไป (มีได้ครั้งละตัวเดียว) ms = null คือไม่ต้องทำต่อ */
+function yearNext_(ms) {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'continueYear') ScriptApp.deleteTrigger(t); });
+  if (ms != null) ScriptApp.newTrigger('continueYear').timeBased().after(ms).create();
+}
+/** ปุ่มในเว็บ (หัวหน้าฝ่าย): เริ่มดึงย้อนหลังทั้งปี ทำงานเบื้องหลังเป็นรอบ กดซ้ำระหว่างทำงานจะไม่เริ่มใหม่ */
+function yearStart() {
+  if (!tokens_().length) throw new Error('ยังไม่ได้ตั้งค่า META_TOKEN');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (!yearState_()) yearSave_({ from: YEAR_START, to: fmtDate_(new Date()).slice(0, 7), i: 0, fail: [], notes: [], at: now_() });
+    yearSheet_('AdMonths'); yearSheet_('YearPosts');
+    yearNext_(1000);
+  } finally { lock.releaseLock(); }
+  log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'เริ่มดึงผลงานทั้งปี', yearState_());
+  return yearProgress_();
+}
+/** ทุกคืนตี 5: ดึงเดือนนี้ใหม่ (7 วันแรกของเดือนดึงเดือนก่อนด้วย เพราะ Meta ยังนับยอดย้อนหลังให้) */
+function yearNightly() {
+  if (yearState_() || !PropertiesService.getScriptProperties().getProperty('YEAR_DONE')) return;   // ยังไม่เคยดึงทั้งปี หรือกำลังดึงอยู่
+  const today = fmtDate_(new Date()), m = today.slice(0, 7);
+  yearSave_({ from: +today.slice(8, 10) <= 7 ? dayAdd_(m + '-01', -1).slice(0, 7) : m, to: m, i: 0, fail: [], notes: [], at: now_(), nightly: true });
+  continueYear();
+}
+/** รายการงานย่อย: โพสต์ (เพจ × เดือน) → ผลแอด (บัญชี × เดือน) → ข้อมูลโพสต์ที่ยังขาด → รูป */
+function yearUnits_(st) {
+  const out = [], ms = monthsBetween_(st.from, st.to);
+  pages_().forEach(function (p) { ms.forEach(function (m) { out.push({ k: 'posts', p: p, m: m, label: 'โพสต์ ' + p.short }); }); });
+  adAccounts_().forEach(function (a) { ms.forEach(function (m) { out.push({ k: 'ads', a: a, m: m, label: 'แอด ' + a.name }); }); });
+  out.push({ k: 'fill', label: 'ข้อมูลโพสต์ที่ยิงแอด' }, { k: 'thumbs', label: 'รูปโพสต์' });
+  return out;
+}
+/** จดงานที่ดึงไม่ได้ รวมเดือนของเพจ/บัญชีเดียวกันที่พลาดด้วยเหตุเดียวกันไว้บรรทัดเดียว */
+function yearNote_(st, u, msg) {
+  msg = str_(msg, 80);
+  const x = st.notes.filter(function (n) { return n.l === u.label && n.e === msg; })[0];
+  if (x) { if (u.m) x.m.push(+u.m.slice(5)); } else if (st.notes.length < 15) st.notes.push({ l: u.label, e: msg, m: u.m ? [+u.m.slice(5)] : [] });
+}
+function yearProgress_() {
+  const st = yearState_(), p = PropertiesService.getScriptProperties();
+  let note = []; try { note = JSON.parse(p.getProperty('YEAR_NOTES') || '[]'); } catch (e) {}
+  return { running: !!(st && !st.nightly), pct: st && !st.nightly ? Math.min(99, Math.round(st.i / Math.max(1, yearUnits_(st).length) * 100)) : null,
+    done: p.getProperty('YEAR_DONE') || '', notes: note };
+}
+function continueYear() {
+  const props = PropertiesService.getScriptProperties(), st = yearState_();
+  if (!st) { yearNext_(null); return; }
+  const busy = Number(props.getProperty('YEAR_BUSY') || 0);
+  if (busy && Date.now() - busy < 6.5 * 60000) return;
+  props.setProperty('YEAR_BUSY', String(Date.now()));
+  const t0 = Date.now(), day = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd');   // โควตาของ Google เริ่มนับใหม่ตามเวลานี้
+  if (st.day !== day) { st.day = day; st.used = 0; }
+  if (st.used >= YEAR_DAY_MS) { yearNext_(3 * 3600000); props.deleteProperty('YEAR_BUSY'); return; }
+  yearNext_(10 * 60000);   // เผื่อรอบนี้ถูกตัดกลางทาง จะมีรอบถัดไปมาทำต่อ
+  let wait = 60000, finished = false;
+  const left = function () { return YEAR_RUN_MS - (Date.now() - t0); };
+  try {
+    yearSheet_('AdMonths'); yearSheet_('YearPosts');
+    const units = yearUnits_(st), toks = {};
+    while (left() > 0) {
+      const again = st.i >= units.length, idx = again ? st.fail[0] : st.i;
+      if (again && !st.fail.length) { finished = true; break; }
+      const u = units[idx];
+      let more = false;
+      try {
+        if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m) : u.k === 'fill' ? yearFill_(left, toks) : yearThumbs_(left);
+      } catch (e) {
+        const msg = str_(e && e.message, 200);
+        if (YEAR_RATE_RE.test(msg) && (st.waits = (st.waits || 0) + 1) <= 40) { wait = 15 * 60000; break; }   // Meta ให้พักก่อน
+        if (again) yearNote_(st, u, msg); else st.fail.push(idx);   // พลาดครั้งแรกเก็บไว้ลองอีกครั้งตอนท้าย
+      }
+      if (more) continue;   // งานนี้ยังไม่หมด (เวลาหมดก่อน) ทำต่อรอบหน้า
+      if (again) st.fail.shift(); else st.i++;
+      yearSave_(st);
+    }
+  } finally {
+    st.used = (st.used || 0) + (Date.now() - t0);
+    if (finished) {
+      props.deleteProperty('YEAR_SYNC');
+      if (!st.nightly || st.notes.length) props.setProperty('YEAR_NOTES', JSON.stringify(st.notes));
+      props.setProperty('YEAR_DONE', now_());
+      log_('ตั้งเวลา', st.nightly ? 'ดึงผลงานเดือนนี้' : 'ดึงผลงานทั้งปีเสร็จ', { from: st.from, to: st.to, notes: st.notes.length });
+      yearNext_(null);
+    } else { yearSave_(st); yearNext_(wait); }
+    props.deleteProperty('YEAR_BUSY');
+    bumpVer_();
+  }
+}
+function yearToken_(pid, toks) { if (toks[pid] === undefined) { try { toks[pid] = pageToken_(pid); } catch (e) { toks[pid] = ''; } } return toks[pid]; }
+/** บันทึกโพสต์ลง YearPosts โดยคงรูปที่เก็บถาวรแล้วและรหัสรูปเดิมไว้ */
+function yearPutPosts_(list) {
+  if (!list.length) return;
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  try {
+    const old = {}; rows_('YearPosts').forEach(function (r) { old[str_(r.post_id)] = r; });
+    list.forEach(function (o) {
+      const x = old[o.post_id]; o.updated_at = now_();
+      if (x) { o.ihash = str_(x.ihash, 64); if (isCachedImg_(x.picture)) o.picture = str_(x.picture, 2000); }
+    });
+    upsertRows_('YearPosts', list, true);
+  } finally { lock.releaseLock(); }
+}
+function yearPost_(p, pid, status) {
+  const first = str_(p.message, 2000).split(/\n/).filter(function (l) { return l.trim(); })[0] || '';
+  return { post_id: str_(p.id), page_id: mainPage_(pid), date: fmtDate_(new Date(p.created_time)), type: postType_(p), title: str_(first, 200),
+    url: str_(p.permalink_url, 500), picture: str_(p.full_picture, 2000), status: status };
+}
+function yearPostsUnit_(pg, month, toks) {
+  const tk = yearToken_(pg.page_id, toks);
+  if (!tk) throw new Error('token เข้าเพจนี้ไม่ได้');
+  const list = graph_(pg.page_id + '/posts', {
+    since: Date.parse(month + '-01T00:00:00+07:00') / 1000, until: Date.parse(dayAdd_(monthEnd_(month), 1) + 'T00:00:00+07:00') / 1000 - 1,
+    limit: 100, fields: 'id,created_time,message,permalink_url,status_type,full_picture,attachments{media_type}'
+  }, tk);
+  yearPutPosts_(list.map(function (p) { return yearPost_(p, pg.page_id, 'page'); }));
+  return false;
+}
+/** ผลแอดรวมต่อแอดในช่วงวัน ถ้า Meta บอกว่าข้อมูลมากเกินไป แบ่งครึ่งช่วงแล้วบวกกัน */
+function yearInsights_(accId, since, until, tok) {
+  try {
+    return graph_('act_' + accId + '/insights', {
+      level: 'ad', time_range: JSON.stringify({ since: since, until: until }), limit: 300,
+      fields: 'ad_id,ad_name,spend,actions', action_attribution_windows: '["7d_click","1d_view"]'
+    }, tok).map(function (r) {
+      return { ad_id: str_(r.ad_id), ad_name: str_(r.ad_name, 200), spend: num_(r.spend), msgs: pick_(r.actions, MSG_ACTION_TYPES), buys: pick_(r.actions, BOOKING_ACTION_TYPES) };
+    });
+  } catch (e) {
+    if (since >= until || !YEAR_SPLIT_RE.test(e.message)) throw e;
+    const mid = dayAdd_(since, Math.floor((Date.parse(until) - Date.parse(since)) / 86400000 / 2)), sum = {};
+    yearInsights_(accId, since, mid, tok).concat(yearInsights_(accId, dayAdd_(mid, 1), until, tok)).forEach(function (r) {
+      const a = sum[r.ad_id]; if (!a) { sum[r.ad_id] = r; return; }
+      a.spend += r.spend; a.msgs += r.msgs; a.buys += r.buys;
+    });
+    return Object.keys(sum).map(function (k) { return sum[k]; });
+  }
+}
+function yearAdsUnit_(acc, month) {
+  const today = fmtDate_(new Date()), end = monthEnd_(month), toks = tokens_();
+  let ins = null, tok = '', err = null;
+  for (let t = 0; t < toks.length && !ins; t++) {
+    try { ins = yearInsights_(acc.id, month + '-01', end > today ? today : end, toks[t]); tok = toks[t]; }
+    catch (e) { if (YEAR_RATE_RE.test(e.message)) throw e; err = e; }
+  }
+  if (!ins) throw err || new Error('เข้าบัญชีไม่ได้');
+  if (!ins.length) return false;
+  // Post ID ของแอดที่เคยถามแล้วใช้ของเดิม
+  const story = {};
+  rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (s) story[str_(r.ad_id)] = s; });
+  const ids = ins.map(function (r) { return r.ad_id; }).filter(function (a) { return !story[a]; });
+  const ask = function (part, status) {
+    const flt = [{ field: 'id', operator: 'IN', value: part }];
+    if (status) flt.push({ field: 'effective_status', operator: 'IN', value: status });
+    graph_('act_' + acc.id + '/ads', { fields: 'id,creative{effective_object_story_id}', limit: 50, filtering: JSON.stringify(flt) }, tok)
+      .forEach(function (a) { story[a.id] = a.creative && a.creative.effective_object_story_id || ''; });
+  };
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    ask(part);
+    // แอดเก่าที่เก็บถาวรหรือลบแล้ว Meta ไม่ส่งมาให้ถ้าไม่ระบุสถานะ ถ้าขอไม่ได้ก็ยังนับผลแอด แค่จะไม่รู้ว่าเป็นโพสต์ไหน
+    const miss = part.filter(function (a) { return story[a] === undefined; });
+    if (miss.length) ['ARCHIVED', 'DELETED'].forEach(function (st) { try { ask(miss, [st]); } catch (e) { if (YEAR_RATE_RE.test(e.message)) throw e; } });
+  }
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  try {
+    upsertRows_('AdMonths', ins.map(function (r) {
+      const sid = story[r.ad_id] || '';
+      return { key: r.ad_id + '|' + month, month: month, ad_account_id: acc.id, page_id: mainPage_(sid.indexOf('_') > 0 ? sid.split('_')[0] : acc.page_id),
+        ad_id: r.ad_id, ad_name: r.ad_name, story_id: sid, spend: Math.round(r.spend * 100) / 100, msgs: r.msgs, buys: r.buys, updated_at: now_() };
+    }), true);
+  } finally { lock.releaseLock(); }
+  return false;
+}
+/** โพสต์ที่ถูกยิงแอดแต่ยังไม่มีข้อมูล (โพสต์ปีก่อน โพสต์ที่สร้างจากตัวจัดการโฆษณา หรือที่ Facebook ส่งให้ไม่ครบ) ขอทีละโพสต์ คืน true ถ้ายังไม่หมด */
+function yearFill_(left, toks) {
+  const have = {}, need = {};
+  ['Contents', 'YearPosts'].forEach(function (n) { rows_(n).forEach(function (r) { if (r.post_id) have[str_(r.post_id)] = 1; }); });
+  rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (/^\d+_\d+$/.test(s) && !have[s]) need[s] = 1; });
+  const ids = Object.keys(need);
+  let buf = [], i = 0;
+  const flush = function () { yearPutPosts_(buf); buf = []; };
+  for (; i < ids.length && left() > 0; i += 10) {
+    const part = ids.slice(i, i + 10), reqs = [], at = [];
+    part.forEach(function (id) {
+      const pid = id.split('_')[0], tk = yearToken_(pid, toks);
+      if (!tk) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'no_access' }); return; }
+      at.push(id);
+      reqs.push({ url: 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + id + '?fields=id,created_time,message,permalink_url,status_type,full_picture,is_published,attachments{media_type}',
+        headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true });
+    });
+    if (reqs.length) UrlFetchApp.fetchAll(reqs).forEach(function (rs, j) {
+      const id = at[j], pid = id.split('_')[0];
+      let b = null; try { b = JSON.parse(rs.getContentText() || '{}'); } catch (e) {}
+      if (b && b.error && YEAR_RATE_RE.test(b.error.message)) { flush(); throw new Error(b.error.message); }
+      if (!b || b.error || !b.created_time) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'error' }); return; }
+      b.id = id;
+      buf.push(yearPost_(b, pid, b.is_published === false ? 'dark' : 'page'));
+    });
+    if (buf.length >= 100) flush();
+    Utilities.sleep(500);
+  }
+  flush();
+  return i < ids.length;
+}
+/** เก็บรูปของโพสต์ที่ยิงแอดไว้ใน Drive (ลิงก์รูป Facebook หมดอายุ) ตัวที่ใช้งบมากก่อน คืน true ถ้ายังไม่หมด */
+function yearThumbs_(left) {
+  const spend = {}, own = {};
+  rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (s) spend[s] = (spend[s] || 0) + num_(r.spend); });
+  rows_('Contents').forEach(function (r) { if (r.post_id) own[str_(r.post_id)] = 1; });
+  const todo = rows_('YearPosts').filter(function (r) { const id = str_(r.post_id); return spend[id] > 0 && !own[id] && /^https:/.test(str_(r.picture)) && !isCachedImg_(r.picture); })
+    .sort(function (a, b) { return spend[str_(b.post_id)] - spend[str_(a.post_id)]; });
+  if (!todo.length) return false;
+  const folder = thumbFolder_(), s = sheet_('YearPosts'), ci = SH.YearPosts.indexOf('picture') + 1;
+  if (folder.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  let i = 0;
+  for (; i < todo.length && left() > 0; i += 10) {
+    const part = todo.slice(i, i + 10);
+    let res = []; try { res = UrlFetchApp.fetchAll(part.map(function (r) { return { url: str_(r.picture, 2000), muteHttpExceptions: true }; })); } catch (e) {}
+    part.forEach(function (r, j) {
+      let u = ''; try { u = saveImgBlob_(res[j], str_(r.post_id), folder); } catch (e) {}
+      s.getRange(r._row, ci).setValue(u);   // เก็บไม่ได้ให้ว่างไว้ จะได้ไม่วนทำซ้ำ
+    });
+  }
+  return i < todo.length;
+}
+/** ข้อมูลหน้า "ผลงานทั้งปี": rows = [คอนเทนต์, สาขา, เดือน, ค่าแอด, ทัก, จอง] และจำนวนโพสต์ที่ลงต่อเดือนต่อสาขา */
+function yearReport(year) {
+  year = /^\d{4}$/.test(str_(year)) ? str_(year) : fmtDate_(new Date()).slice(0, 4);
+  yearSheet_('AdMonths'); yearSheet_('YearPosts');
+  const today = fmtDate_(new Date()), names = {}; pages_().forEach(function (p) { names[p.page_id] = p.short; });
+  const contents = rows_('Contents').map(contentOut_), match = matcher_(contents), meta = {}, byTail = {}, count = {};
+  const br = function (pid) { return names[mainPage_(pid)] || 'ไม่ระบุสาขา'; }, tail = function (id) { return id.split('_').pop(); };
+  const tally = function (date, pid) { if (date.slice(0, 4) !== year || date > today) return; const k = date.slice(0, 7) + '|' + br(pid); count[k] = (count[k] || 0) + 1; };
+  contents.forEach(function (c) {
+    meta[c.code] = { id: c.post_id || c.code, code: c.code, title: str_(c.title, 160), url: c.url, img: c.thumb, date: c.date, type: c.type, h: c.ihash, own: 1 };
+    if (c.post_id) byTail[tail(c.post_id)] = c.code;
+    tally(c.date, c.page_id);
+  });
+  rows_('YearPosts').forEach(function (r) {
+    const id = str_(r.post_id), t = tail(id), date = ymd_(r.date), own = str_(r.status) === 'page';
+    if (!id || byTail[t]) return;   // มีในบันทึกคอนเทนต์แล้ว
+    byTail[t] = id;
+    meta[id] = { id: id, code: '', title: str_(r.title, 160), url: str_(r.url), img: str_(r.picture, 2000), date: date, type: str_(r.type), h: str_(r.ihash, 64), own: own ? 1 : 0 };
+    if (own) tally(date, r.page_id);
+  });
+  const agg = {}, posts = {}, yearsSeen = {};
+  rows_('AdMonths').forEach(function (r) {
+    const m = str_(r.month).slice(0, 7); yearsSeen[m.slice(0, 4)] = 1;
+    const sp = num_(r.spend), mg = num_(r.msgs), by = num_(r.buys), sid = str_(r.story_id), ad = str_(r.ad_id);
+    if (m.slice(0, 4) !== year || !(sp || mg || by)) return;
+    const cid = match(ad, r.ad_name, sid) || (sid && byTail[tail(sid)]) || (sid ? sid : 'AD:' + ad), b = br(r.page_id), k = cid + '|' + b + '|' + m;
+    const a = agg[k] || (agg[k] = [cid, b, +m.slice(5, 7), 0, 0, 0]);
+    a[3] += sp; a[4] += mg; a[5] += by;
+    if (!posts[cid]) posts[cid] = meta[cid] || { id: cid, code: '', title: str_(r.ad_name, 160), url: '', img: '', date: '', type: '', h: '', own: 0 };
+  });
+  yearsSeen[year] = 1;
+  return { year: year, years: Object.keys(yearsSeen).sort().reverse(), today: today, posts: posts, count: count, sync: yearProgress_(),
+    rows: Object.keys(agg).map(function (k) { const a = agg[k]; a[3] = Math.round(a[3] * 100) / 100; return a; }) };
+}
+
 /** รหัสรูป (perceptual hash) ที่เบราว์เซอร์คำนวณจากรูปโพสต์ ใช้รวมคอนเทนต์ที่หน้าตาเหมือนกัน  list = [{id: post_id, h: '64 hex'}] */
 function saveHashes(list) {
   const want = {};
@@ -1876,8 +2171,9 @@ function saveHashes(list) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   let saved = 0;
   try {
-    [['Contents', 'post_id'], ['Posts', 'story_id']].forEach(function (t) {
+    [['Contents', 'post_id'], ['Posts', 'story_id'], ['YearPosts', 'post_id']].forEach(function (t) {
       if (t[0] === 'Posts') postsSheet_();
+      if (t[0] === 'YearPosts') yearSheet_('YearPosts');
       ensureHeaders_(t[0]);
       const sh = sheet_(t[0]), H = SH[t[0]], n = sh.getLastRow() - 1;
       if (n < 1) return;
@@ -2753,6 +3049,8 @@ const API_ = {
   syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
   importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } },
   adReport:       { teams: null, fn: function (f, t, posted) { return adReport(f, t, !!posted); } },
+  yearReport:     { teams: ['content', 'ads', 'exec'], fn: yearReport },
+  yearStart:      { teams: ['__admin_only'], fn: yearStart },
   saveHashes:     { teams: null, fn: saveHashes }
 };
 // ช่องสำหรับ AI (Codex / Claude Code) ใช้ AI_KEY แทน PIN
@@ -2801,8 +3099,8 @@ function doPost(e) {
 // ---------------- แคชผลลัพธ์ (ให้เปิดเว็บเร็ว) ----------------
 // คำสั่งอ่านอย่างเดียวที่ช้า (อ่านชีตทั้งแผ่น) เก็บผลไว้ในแคช 6 ชม. ใช้ซ้ำจนกว่าข้อมูลจะเปลี่ยน
 // ทุกคำสั่งที่เขียนข้อมูล, รอบดึงข้อมูลอัตโนมัติ และการแก้ชีตเอง (onEdit) จะเปลี่ยนเลขเวอร์ชัน แคชเก่าจึงไม่ถูกใช้อีก
-const CACHED_API_ = ['bootstrap', 'leadCases', 'adReport'];
-const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'scheduledPostsLast', 'claimImage', 'tagAudit', 'aiSuggestBrief', 'aiBriefStatus', 'aiDaily', 'aiDailyRefresh', 'aiChatList', 'aiChatAsk'];
+const CACHED_API_ = ['bootstrap', 'leadCases', 'adReport', 'yearReport'];
+const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'yearReport', 'publishLog', 'scheduledPosts', 'scheduledPostsLast', 'claimImage', 'tagAudit', 'aiSuggestBrief', 'aiBriefStatus', 'aiDaily', 'aiDailyRefresh', 'aiChatList', 'aiChatAsk'];
 function dataVer_() { return PropertiesService.getScriptProperties().getProperty('DATA_VER') || '0'; }
 function bumpVer_() { try { PropertiesService.getScriptProperties().setProperty('DATA_VER', String(Date.now())); } catch (e) {} }
 function onEdit() { bumpVer_(); }
@@ -2857,7 +3155,7 @@ function runCached_(action, fn, args) {
   if (action === 'bootstrap' && out) out.me = CURRENT_;
   return out;
 }
-const FULL_API_ = { bootstrap: function (a) { return bootstrapFull_(a); }, leadCases: function (a) { return leadCasesFull_(a); }, adReport: function () { return adReport.apply(null, arguments); } };
+const FULL_API_ = { bootstrap: function (a) { return bootstrapFull_(a); }, leadCases: function (a) { return leadCasesFull_(a); }, adReport: function () { return adReport.apply(null, arguments); }, yearReport: function (y) { return yearReport(y); } };
 
 /** เตรียมข้อมูลหน้าแรกไว้ล่วงหน้าในแคช (ข้อมูลหลัก + ยอดจองเดือนนี้ + ผลแอด) ใครเปิดเว็บก็ได้ทันที
  *  รันหลังข้อมูลเปลี่ยน: ทุกรอบดึงโพสต์ 15 นาที, รอบกลางคืน และหลังมีคนบันทึก/นำเข้าข้อมูลประมาณ 1 นาที */
