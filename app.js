@@ -730,7 +730,7 @@ function renderCal(rows) {
   const mrows = Object.values(by).flat();
   seedHashes(rows.map(c => [c.post_id, c.ihash]));
   ensureHashes(mrows.map(c => ({id: c.post_id, url: c.thumb})), renderContent, HASH_CAP);
-  const grp = sameGroups(mrows.map(c => ({...c, k: c.code, h: IH[c.post_id]})));
+  const grp = sameGroups(mrows.map(c => ({...c, page: c.page_id, k: c.code, h: IH[c.post_id]})));
   const uniq = l => new Set(l.map(c => grp[c.code])).size;
   const max = Math.max(1, ...Object.values(by).map(uniq));
   const total = uniq(mrows), posts = mrows.length;
@@ -788,7 +788,7 @@ function renderContent() {
   if (same) {
     seedHashes(list.map(c => [c.post_id, c.ihash]));
     if (m || q) ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderContent, HASH_CAP);   // "ทุกเดือน" มีเป็นหมื่นรูป ใช้เฉพาะรหัสที่เก็บไว้แล้ว
-    grp = sameGroups(list.map(c => ({...c, k: c.code, h: IH[c.post_id]})));
+    grp = sameGroups(list.map(c => ({...c, page: c.page_id, k: c.code, h: IH[c.post_id]})));
   }
   for (const c of list) {
     const k = same ? grp[c.code] : c.code;
@@ -900,7 +900,7 @@ function renderAds() {
   if (same) {
     seedHashes(D.contents.map(c => [c.post_id, c.ihash]));
     ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderAds);
-    grp = sameGroups(list.map(c => ({...c, k: c.code, h: IH[c.post_id]})));
+    grp = sameGroups(list.map(c => ({...c, page: c.page_id, k: c.code, h: IH[c.post_id]})));
   }
   for (const c of list) { const k = same ? grp[c.code] : c.code; if (gi[k] !== undefined) groups[gi[k]].push(c); else { gi[k] = groups.length; groups.push([c]); } }
   const ST_ORDER = ['กำลังยิง', 'เลือกยิงแล้ว', 'รอยิงแอด', 'หยุดยิง', 'ไม่ยิง'];
@@ -1195,7 +1195,7 @@ function renderReport() {
     const cids = [...new Set(R.rows.filter(r => !notOurs(r)).sort((a, b) => b.spend - a.spend).map(r => r.cid))];
     ensureHashes(cids.map(cid => ({id: rPostId(cid), url: R.imgs[cid]})), renderReport, HASH_CAP);
     const posted = {}; R.rows.forEach(r => { posted[r.cid] = r.posted; });
-    grp = sameGroups(cids.map(cid => ({...R.codes[cid], k: cid, h: IH[rPostId(cid)], date: posted[cid]})));
+    grp = sameGroups(cids.map(cid => ({...R.codes[cid], k: cid, h: IH[rPostId(cid)], date: posted[cid], page: rPostId(cid).split('_')[0]})));
   }
   const per = {};
   for (const r of R.rows) {
@@ -1267,14 +1267,16 @@ async function loadYear(force) {
   } catch (err) { if (seq === ySeq) $('#ySub').textContent = 'โหลดไม่สำเร็จ: ' + err.message; }
   if (seq === ySeq) yBusy = false;
 }
+const hBits = h => Array.from({length: h.length / 8}, (_, i) => parseInt(h.substr(i * 8, 8), 16));
+const hPop = v => { v -= v >>> 1 & 0x55555555; v = (v & 0x33333333) + (v >>> 2 & 0x33333333); return Math.imul(v + (v >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+/** จำนวนจุดที่รหัสรูปต่างกัน (0–256) */
+const hDiff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += hPop(a[i] ^ b[i]); return n; };
 /** จัดกลุ่มตามรหัสรูป: items = [{k, h}] คืน k -> คีย์กลุ่ม (ไม่มีรหัสรูป = อยู่กลุ่มตัวเอง) เทียบทีละ 32 บิต เพราะทั้งปีมีหลายพันโพสต์ */
 function yGroups(items) {
-  const bits = h => Array.from({length: h.length / 8}, (_, i) => parseInt(h.substr(i * 8, 8), 16));
-  const pop = v => { v -= v >>> 1 & 0x55555555; v = (v & 0x33333333) + (v >>> 2 & 0x33333333); return Math.imul(v + (v >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24; };
   const reps = [], out = {};
   for (const {k, h} of items) {
     out[k] = k; if (!h) continue;
-    const b = bits(h), g = reps.find(r => { let n = 0; for (let i = 0; i < b.length; i++) if ((n += pop(r.b[i] ^ b[i])) > IH_DIST) return false; return true; });
+    const b = hBits(h), g = reps.find(r => { let n = 0; for (let i = 0; i < b.length; i++) if ((n += hPop(r.b[i] ^ b[i])) > IH_DIST) return false; return true; });
     if (g) out[k] = g.k; else reps.push({k, b});
   }
   return out;
@@ -1282,10 +1284,35 @@ function yGroups(items) {
 /** จับกลุ่มคอนเทนต์เดียวกัน: รูปเหมือนกัน หรือเป็นวิดีโอที่ข้อความบรรทัดแรกตรงกันและโพสต์ห่างกันไม่เกิน 14 วัน
  *  (ภาพปกวิดีโอของแต่ละสาขาเป็นคนละเฟรม เทียบรูปอย่างเดียวไม่เจอ)
  *  เว้นแคปชันที่ขึ้นต้นด้วยแฮชแท็ก เช่น "#ยืดโคนดัดปลาย… #ผมกลางหลัง" เพราะใช้ซ้ำกับลูกค้าหลายคน
- *  items = [{k, h, title, date, type, url}] คืน k -> คีย์กลุ่ม */
+ *  แคปชันแบบนั้นรวมเมื่อภาพปกใกล้เคียงกัน (คลิปเดียวกันแต่ปกคนละจังหวะ) เทียบทั้งภาพ ไม่ได้ใช้การจดจำใบหน้า ดู nearVideos
+ *  items = [{k, h, title, date, type, url, page}] คืน k -> คีย์กลุ่ม */
 const VID_DAYS = 14;
+const isVideo = ({type, url}) => /รีล|วิดีโอ/.test(type || '') || /\/(reel|videos)\//.test(url || '');
+/** คู่ที่น่าจะเป็นคลิปเดียวกันจากภาพปก ในกลุ่มที่แคปชันเดียวกัน ตัวเลขมาจากการเทียบคลิปจริงราว 1,300 คลิป:
+ *  ต่างไม่เกิน 48 จุด = คลิปเดียวกัน (โพสต์ห่างกันได้ 14 วัน), คนละลูกค้าเริ่มพบที่ราว 65 จุดขึ้นไป
+ *  ระหว่างนั้นรับเฉพาะคู่ในเพจและวันเดียวกันที่ใกล้กันที่สุดของทั้งสองฝั่ง */
+function nearVideos(items) {
+  const out = [], by = {};
+  for (const x of items) if (x.h && x.date && isVideo(x)) { const t = String(x.title || '').replace(/[\s"“”]+/g, ''); if (t) (by[t] = by[t] || []).push({k: x.k, b: hBits(x.h), d: Date.parse(x.date), p: x.page + '|' + x.date}); }
+  for (const l of Object.values(by)) {
+    const near = l.map(() => ({i: -1, n: 999, n2: 999}));   // ตัวใกล้สุดในเพจ/วันเดียวกัน และระยะของอันดับ 2
+    const see = (i, j, n) => { const a = near[i]; if (n < a.n) { a.n2 = a.n; a.n = n; a.i = j; } else if (n < a.n2) a.n2 = n; };
+    for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+      if (Math.abs(l[i].d - l[j].d) > VID_DAYS * 864e5) continue;
+      const n = hDiff(l[i].b, l[j].b);
+      if (n <= 48) out.push([l[i].k, l[j].k]);
+      if (l[i].p === l[j].p) { see(i, j, n); see(j, i, n); }
+    }
+    near.forEach((a, i) => {
+      if (a.i < i || near[a.i].i !== i || a.n <= 48) return;
+      const n2 = Math.min(a.n2, near[a.i].n2), max = n2 === 999 ? 64 : n2 - a.n >= 12 ? 88 : 74;
+      if (a.n <= max) out.push([l[i].k, l[a.i].k]);
+    });
+  }
+  return out;
+}
 function videoKey({title, type, url}) {
-  if (!/รีล|วิดีโอ/.test(type || '') && !/\/(reel|videos)\//.test(url || '')) return '';
+  if (!isVideo({type, url})) return '';
   const t = String(title || ''); if (/^[^\p{L}\p{N}#]*#/u.test(t)) return '';
   const k = t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '').slice(0, 120);
   return k.length >= 12 ? k : '';
@@ -1293,14 +1320,16 @@ function videoKey({title, type, url}) {
 function sameGroups(items) {
   const out = yGroups(items), up = {}, by = {};
   const root = k => { while (up[k] !== undefined) k = up[k]; return k; };
+  const join = (x, y) => { const a = root(out[x]), b = root(out[y]); if (a !== b) up[b] = a; };
   for (const x of items) { const v = videoKey(x); if (v && x.date) (by[v] = by[v] || []).push(x); }
   for (const l of Object.values(by)) {
     l.sort((a, b) => a.date.localeCompare(b.date));
     for (let i = 1; i < l.length; i++) {
       if (Date.parse(l[i].date) - Date.parse(l[i - 1].date) > VID_DAYS * 864e5) continue;
-      const a = root(out[l[i - 1].k]), b = root(out[l[i].k]); if (a !== b) up[b] = a;
+      join(l[i - 1].k, l[i].k);
     }
   }
+  nearVideos(items).forEach(([a, b]) => join(a, b));
   for (const k in out) out[k] = root(out[k]);
   return out;
 }
@@ -1366,7 +1395,7 @@ function renderYearList(rows, {sel, br, nowM}) {
     seedHashes(cids.map(c => [P[c].id, P[c].h]));
     // คำนวณรหัสรูปเฉพาะตัวที่ใช้งบมากสุดก่อน ทั้งปีมีหลายพันรูป เลือกทีละเดือนจะครบกว่า
     ensureHashes(cids.slice(0, Y_HASH).map(c => ({id: P[c].id, url: P[c].img})), renderYear);
-    grp = sameGroups(cids.map(c => ({...P[c], k: c, h: IH[P[c].id]})));
+    grp = sameGroups(cids.map(c => ({...P[c], k: c, h: IH[P[c].id], page: P[c].id.split('_')[0]})));
   }
   const per = {};
   for (const [r] of rows) {
