@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798184000">
+<link rel="stylesheet" href="style.css?v=1798430000">
 </head>
 <body>
 <header><div class="wrap">
@@ -22,6 +22,7 @@
     <a href="#leads" data-v="leads">แอดมินรับจอง</a>
     <a href="#orders" data-v="orders" data-teams="admin content ads exec">คำสั่งซื้อ</a>
     <a href="#fix" data-v="fix">ต้องแก้ไข</a>
+    <a href="#line" data-v="line" data-teams="admin booking" class="navline">ตรวจแท็ก LINE</a>
   </nav>
   <span id="who"></span>
 </div></header>
@@ -310,6 +311,27 @@
     <span class="mute" id="lMsg" role="status"></span>
   </div>
 </section>
+<!-- ===== ตรวจแท็กแชต LINE ===== -->
+<section id="v-line" hidden>
+  <div class="phead">
+    <div>
+      <h1>ตรวจแท็กแชต LINE</h1>
+      <p class="sub" id="lnSub">กำลังโหลด…</p>
+    </div>
+    <label class="lnmonth">เดือน<select id="lnMonth"></select></label>
+  </div>
+  <div class="lndays" id="lnDays" role="group" aria-label="เลือกวันที่ตรวจ"></div>
+  <div class="card lnbox">
+    <div class="lnhead">
+      <button type="button" id="lnPrev" class="lnnav" aria-label="วันก่อนหน้า">‹</button>
+      <h2 id="lnTitle" aria-live="polite"></h2>
+      <button type="button" id="lnNext" class="lnnav" aria-label="วันถัดไป">›</button>
+    </div>
+    <div class="lnkpis" id="lnKpis"></div>
+    <div class="lnfil" id="lnFil" role="group" aria-label="กรองตามการแก้ไข"></div>
+    <div id="lnList"></div>
+  </div>
+</section>
 <section id="v-orders" hidden>
   <h1>คำสั่งซื้อ</h1>
   <p class="sub">ยอดจองรายคนจากคำสั่งซื้อใน Business Suite จับคู่กับศูนย์ข้อมูลลูกค้า เพื่อดูว่าแอดมินคนไหนดูแลลูกค้าคนไหน</p>
@@ -404,6 +426,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798320000"></script>
+<script src="app.js?v=1798430000"></script>
 </body>
 </html>

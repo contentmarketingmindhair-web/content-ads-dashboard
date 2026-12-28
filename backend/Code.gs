@@ -244,7 +244,7 @@ function matcher_(contents) {
   };
 }
 
-const BOOKING_API_ = ['me', 'bootstrap', 'leadCases', 'claimOrder', 'decideClaim', 'claimImage'];
+const BOOKING_API_ = ['me', 'bootstrap', 'leadCases', 'claimOrder', 'decideClaim', 'claimImage', 'tagAudit'];
 const OTHERS_ = 'อื่นๆ';
 const normOwner_ = function (x) { return str_(x, 120).toLowerCase().replace(/\s+/g, ' '); };
 function isBooking_() { return !!(CURRENT_ && CURRENT_.team === 'booking'); }
@@ -2675,6 +2675,45 @@ function jobResult_(j, r) {
   return code.indexOf(DAILY_CODE) === 0 ? normalizeDaily_(r, ctx.metrics) : normalizeBrief_(r, ctx.auds, ctx.past.length, ctx.board);
 }
 
+// ---------------- ตรวจแท็กแชต LINE (อ่านอย่างเดียวจากชีตของระบบตรวจแท็ก) ----------------
+// repo นี้เป็นสาธารณะ จึงเก็บ ID ชีตและ ID บัญชี LINE OA ใน Script Properties: TAG_SHEET_ID, LINE_BOT_ID
+const TAG_CACHE_MIN = 5;
+/** ผลตรวจแท็กของเดือนที่เลือก (ว่าง = เดือนล่าสุดที่มีผลตรวจ) */
+function tagAudit(month) {
+  month = str_(month, 7);
+  if (month && !/^\d{4}-\d{2}$/.test(month)) throw new Error('เดือนไม่ถูกต้อง');
+  const props = PropertiesService.getScriptProperties(), id = props.getProperty('TAG_SHEET_ID'), bot = str_(props.getProperty('LINE_BOT_ID'));
+  if (!id) throw new Error('ยังไม่ได้ตั้งค่า TAG_SHEET_ID ในคุณสมบัติของสคริปต์');
+  // ระบบอื่นเป็นคนเขียนชีตนี้ DATA_VER จึงไม่เปลี่ยน ใช้แคชสั้นๆ ตามเวลาแทน
+  const key = cacheKey_(['tagAudit', id, bot, month, Math.floor(Date.now() / (TAG_CACHE_MIN * 60000))].join('|'));
+  const hit = cacheGet_(key); if (hit) return hit;
+  const ss = SpreadsheetApp.openById(id), sum = tagRows_(ss, 'audit_summary'), iss = tagRows_(ss, 'audit_issues');
+  const months = sum.concat(iss).map(function (r) { return r.date.slice(0, 7); })
+    .filter(function (m, i, a) { return a.indexOf(m) === i; }).sort().reverse();
+  const m = month || months[0] || '', inM = function (r) { return r.date.slice(0, 7) === m; };
+  let updated = '';
+  try { updated = Utilities.formatDate(DriveApp.getFileById(id).getLastUpdated(), 'Asia/Bangkok', "yyyy-MM-dd'T'HH:mm:ss"); } catch (e) {}
+  const out = {
+    month: m, months: months, updated: updated,
+    days: sum.filter(inM).map(function (r) { return { date: r.date, checked: num_(r.checked), booked: num_(r.booked), chats: num_(r.chatsWithIssue), issues: num_(r.issues) }; }),
+    rows: iss.filter(inM).map(function (r) {
+      return { date: r.date, chat: r.chat, short: r.short, name: r.name, issue: r.issue, expected: r.expected, source: r.source, status: r.status,
+        url: bot && /^U[0-9a-f]{32}$/.test(r.chat) ? 'https://chat.line.biz/' + bot + '/chat/' + r.chat : '' };
+    })
+  };
+  cachePut_(key, out);
+  return out;
+}
+/** อ่านแท็บเป็นออบเจกต์ตามชื่อหัวคอลัมน์ เก็บเฉพาะแถวที่มีวันที่ */
+function tagRows_(ss, name) {
+  const s = ss.getSheetByName(name);
+  if (!s) throw new Error('ไม่พบแท็บ ' + name + ' ในชีตตรวจแท็ก');
+  if (s.getLastRow() < 2) return [];
+  const v = s.getRange(1, 1, s.getLastRow(), s.getLastColumn()).getDisplayValues(), h = v[0];
+  return v.slice(1).map(function (r) { const o = {}; h.forEach(function (k, i) { if (k) o[k] = str_(r[i], 1000); }); return o; })
+    .filter(function (o) { return /^\d{4}-\d{2}-\d{2}$/.test(o.date || ''); });
+}
+
 const API_ = {
   me:             { teams: null, fn: function () { return CURRENT_; } },
   bootstrap:      { teams: null, fn: bootstrap },
@@ -2710,6 +2749,7 @@ const API_ = {
   claimOrder:     { teams: ['booking'], fn: claimOrder },
   decideClaim:    { teams: null, fn: decideClaim },
   claimImage:     { teams: null, fn: claimImage },
+  tagAudit:       { teams: ['booking'], fn: tagAudit },
   syncMeta:       { teams: ['ads'], fn: function (d) { return syncMeta(Math.min(num_(d) || 3, 31)); } },
   importPosts:    { teams: ['content', 'ads'], fn: function (d) { return importPosts(d); } },
   adReport:       { teams: null, fn: function (f, t, posted) { return adReport(f, t, !!posted); } },
@@ -2762,7 +2802,7 @@ function doPost(e) {
 // คำสั่งอ่านอย่างเดียวที่ช้า (อ่านชีตทั้งแผ่น) เก็บผลไว้ในแคช 6 ชม. ใช้ซ้ำจนกว่าข้อมูลจะเปลี่ยน
 // ทุกคำสั่งที่เขียนข้อมูล, รอบดึงข้อมูลอัตโนมัติ และการแก้ชีตเอง (onEdit) จะเปลี่ยนเลขเวอร์ชัน แคชเก่าจึงไม่ถูกใช้อีก
 const CACHED_API_ = ['bootstrap', 'leadCases', 'adReport'];
-const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'scheduledPostsLast', 'claimImage', 'aiSuggestBrief', 'aiBriefStatus', 'aiDaily', 'aiDailyRefresh', 'aiChatList', 'aiChatAsk'];
+const READ_API_ = ['me', 'bootstrap', 'leadCases', 'adReport', 'publishLog', 'scheduledPosts', 'scheduledPostsLast', 'claimImage', 'tagAudit', 'aiSuggestBrief', 'aiBriefStatus', 'aiDaily', 'aiDailyRefresh', 'aiChatList', 'aiChatAsk'];
 function dataVer_() { return PropertiesService.getScriptProperties().getProperty('DATA_VER') || '0'; }
 function bumpVer_() { try { PropertiesService.getScriptProperties().setProperty('DATA_VER', String(Date.now())); } catch (e) {} }
 function onEdit() { bumpVer_(); }
