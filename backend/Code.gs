@@ -2147,35 +2147,41 @@ function yearFill_(left, toks) {
   ['Contents', 'YearPosts'].forEach(function (n) { rows_(n).forEach(function (r) { if (r.post_id) have[str_(r.post_id)] = 1; }); });
   rows_('AdMonths').forEach(function (r) { const s = str_(r.story_id); if (/^\d+_\d+$/.test(s) && !have[s]) need[s] = (need[s] || 0) + num_(r.spend); });
   const ids = Object.keys(need).sort(function (a, b) { return need[b] - need[a]; });   // ค่าแอดมากก่อน
-  let buf = [], i = 0;
+  let buf = [], i = 0, late = false;
   const flush = function () { yearPutPosts_(buf); buf = []; };
-  for (; i < ids.length && left() > 0; i += 10) {   // มากกว่านี้ Google ตัดด้วย rateMax
-    const part = ids.slice(i, i + 10), reqs = [], at = [];
-    part.forEach(function (id) {
-      const pid = id.split('_')[0], tk = yearToken_(pid, toks);
-      if (!tk) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'no_access' }); return; }
-      at.push(id);
-      reqs.push({ url: 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + id + '?fields=' + encodeURIComponent('id,created_time,message,permalink_url,status_type,full_picture,is_published,attachments{media_type}'),
-        headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true });
+  const F = '?fields=' + encodeURIComponent('id,created_time,message,permalink_url,status_type,full_picture,is_published,attachments{media_type}');
+  for (; i < ids.length && left() > 0; i += 300) {   // เขียนชีตทีละ 300 เพราะแต่ละครั้งต้องอ่านทั้งแท็บ
+    const by = {};
+    ids.slice(i, i + 300).forEach(function (id) { const pid = id.split('_')[0]; (by[pid] = by[pid] || []).push(id); });
+    Object.keys(by).forEach(function (pid) {
+      if (left() < -30000) { late = true; return; }   // กันเกิน 6 นาทีของ Google ที่เหลือทำรอบหน้า
+      const tk = yearToken_(pid, toks);
+      if (!tk) { by[pid].forEach(function (id) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'no_access' }); }); return; }
+      for (let j = 0; j < by[pid].length; j += 40) {   // batch ของ Meta รับได้ 50 รายการต่อครั้ง ช่วยให้ไม่ติด rateMax ของ Google
+        const part = by[pid].slice(j, j + 40);
+        let list = null;
+        for (let t = 0; !list; t++) {
+          try {
+            const r = JSON.parse(UrlFetchApp.fetch('https://graph.facebook.com/' + GRAPH_VERSION + '/', { method: 'post', muteHttpExceptions: true,
+              payload: { access_token: tk, include_headers: 'false', batch: JSON.stringify(part.map(function (id) { return { method: 'GET', relative_url: id + F }; })) } }).getContentText());
+            if (!Array.isArray(r)) throw new Error((r.error && r.error.message) || 'Meta ตอบกลับผิดรูปแบบ');
+            list = r;
+          } catch (e) { if (t >= 3 || YEAR_RATE_RE.test(e.message)) { flush(); throw e; } Utilities.sleep(3000 * (t + 1)); }
+        }
+        part.forEach(function (id, k) {
+          if (!list[k]) return;   // Meta ตอบไม่ทันรายการนี้ ปล่อยไว้ให้รอบหน้าถามใหม่
+          let b = null; try { b = JSON.parse(list[k].body || '{}'); } catch (e) {}
+          if (b && b.error && YEAR_RATE_RE.test(b.error.message)) { flush(); throw new Error(b.error.message); }
+          if (!b || b.error || !b.created_time) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'error' }); return; }
+          b.id = id;
+          buf.push(yearPost_(b, pid, b.is_published === false ? 'dark' : 'page'));
+        });
+        Utilities.sleep(300);
+      }
     });
-    let res = [];
-    for (let t = 0; reqs.length && !res.length; t++) {
-      try { res = UrlFetchApp.fetchAll(reqs); }
-      catch (e) { if (t >= 3) { flush(); throw e; } Utilities.sleep(3000 * (t + 1)); }
-    }
-    res.forEach(function (rs, j) {
-      const id = at[j], pid = id.split('_')[0];
-      let b = null; try { b = JSON.parse(rs.getContentText() || '{}'); } catch (e) {}
-      if (b && b.error && YEAR_RATE_RE.test(b.error.message)) { flush(); throw new Error(b.error.message); }
-      if (!b || b.error || !b.created_time) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'error' }); return; }
-      b.id = id;
-      buf.push(yearPost_(b, pid, b.is_published === false ? 'dark' : 'page'));
-    });
-    if (buf.length >= 300) flush();   // แต่ละครั้งต้องอ่านทั้งแท็บ เขียนทีละมากจึงเร็วกว่า
-    Utilities.sleep(700);
+    flush();
   }
-  flush();
-  return i < ids.length;
+  return late || i < ids.length;
 }
 /** เก็บรูปของโพสต์ที่ยิงแอดไว้ใน Drive (ลิงก์รูป Facebook หมดอายุ) ตัวที่ใช้งบมากก่อน คืน true ถ้ายังไม่หมด */
 function yearThumbs_(left) {
