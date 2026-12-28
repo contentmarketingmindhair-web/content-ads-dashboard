@@ -61,7 +61,7 @@ $('#gate').addEventListener('submit', async e => {
 async function load() {
   const from = prevMonth(thisMonth(), 13);
   D = await api('bootstrap', from);
-  memo.clear();
+  memo.clear(); if (Date.now() - yAt > 60000) Y = null;
   store.set(CACHE_KEY, JSON.stringify(D));
   renderAll(); route();
   // โหลดล่วงหน้าเมนูที่ยังไม่ได้เปิด จะได้สลับเมนูแล้วเห็นข้อมูลทันที
@@ -131,7 +131,7 @@ function simGroups(items) {
 }
 
 /* ---------------- routing / roles ---------------- */
-const views = ['dashboard', 'content', 'ads', 'ai', 'import', 'report', 'fresh', 'leads', 'orders', 'fix', 'line'];
+const views = ['dashboard', 'content', 'ads', 'ai', 'import', 'report', 'fresh', 'year', 'leads', 'orders', 'fix', 'line'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
 function route() {
   if (!D) return;
@@ -142,6 +142,7 @@ function route() {
   const sec = v === 'fresh' ? 'report' : v;
   for (const x of views) if (x !== 'fresh') $('#v-' + x).hidden = x !== sec;
   if (sec === 'report') setReportMode(v === 'fresh');
+  if (sec === 'year') loadYear();
   if (sec === 'ai') openAi();
   document.body.classList.toggle('lnbg', sec === 'line');
   if (sec === 'line') openLine();
@@ -1222,6 +1223,141 @@ $('#rTbl').onclick = e => {
   const k = h.dataset.k;
   rSort = rSort.k === k ? {k, dir: -rSort.dir} : {k, dir: R_DIR[k]};
   renderReport();
+};
+
+/* ---------------- ผลงานทั้งปี (เทียบรายเดือนและรายคอนเทนต์) ---------------- */
+let Y = null, ySeq = 0, yAt = 0, yBusy = false, yMode = store.get('cad_ymode') || 'posted', ySort = {k: 'buys', dir: -1}, yShow = 50;
+const Y_PAGE = 50, Y_HASH = 300;
+const yM = m => Y.year + '-' + pad(m);
+const Y_TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+async function loadYear(force) {
+  if ((Y || yBusy) && !force) return;
+  const seq = ++ySeq; yBusy = true;
+  $('#ySub').textContent = 'กำลังโหลดข้อมูลทั้งปี…';
+  try {
+    const r = await api('yearReport', $('#yYear').value || thisMonth().slice(0, 4));
+    if (seq !== ySeq) return;
+    Y = r; yAt = Date.now(); yShow = Y_PAGE; renderYear();
+  } catch (err) { if (seq === ySeq) $('#ySub').textContent = 'โหลดไม่สำเร็จ: ' + err.message; }
+  if (seq === ySeq) yBusy = false;
+}
+/** เหมือน simGroups แต่เทียบทีละ 32 บิต เพราะทั้งปีมีหลายพันโพสต์ */
+function yGroups(items) {
+  const bits = h => Array.from({length: h.length / 8}, (_, i) => parseInt(h.substr(i * 8, 8), 16));
+  const pop = v => { v -= v >>> 1 & 0x55555555; v = (v & 0x33333333) + (v >>> 2 & 0x33333333); return Math.imul(v + (v >>> 4) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+  const reps = [], out = {};
+  for (const {k, h} of items) {
+    out[k] = k; if (!h) continue;
+    const b = bits(h), g = reps.find(r => { let n = 0; for (let i = 0; i < b.length; i++) if ((n += pop(r.b[i] ^ b[i])) > IH_DIST) return false; return true; });
+    if (g) out[k] = g.k; else reps.push({k, b});
+  }
+  return out;
+}
+const yAdd = (a, r) => { a.spend += r[3]; a.msgs += r[4]; a.buys += r[5]; };
+const yCost = a => { a.cpm = a.msgs ? a.spend / a.msgs : null; a.cpb = a.buys ? a.spend / a.buys : null; return a; };
+const y0 = o => Object.assign({spend: 0, msgs: 0, buys: 0}, o);
+function renderYear() {
+  if (!Y) return;
+  const nowM = Y.year === Y.today.slice(0, 4) ? +Y.today.slice(5, 7) : 12, posted = yMode === 'posted';
+  fillSelect($('#yYear'), Y.years.map(y => [y, y]), Y.year);
+  fillSelect($('#yMonth'), Array.from({length: nowM}, (_, i) => [String(i + 1), mLong(yM(i + 1))]));
+  fillSelect($('#yBranch'), D.pages.map(p => [p.short, p.short]));
+  document.querySelectorAll('#yMode button').forEach(b => { const on = b.dataset.ym === yMode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const br = $('#yBranch').value, sel = +$('#yMonth').value || 0;
+
+  // แบบ "ตามเดือนที่โพสต์" นับเฉพาะโพสต์บนเพจที่ลงในปีนี้ ผลแอดทุกเดือนนับเข้าเดือนที่โพสต์ (เหมือนเมนูคอนเทนต์ใหม่)
+  const out = {old: y0(), dark: y0(), unk: y0()}, rows = [];
+  for (const r of Y.rows) {
+    if (br && r[1] !== br) continue;
+    const p = Y.posts[r[0]];
+    if (!posted) { rows.push([r, r[2]]); continue; }
+    if (!p.date) yAdd(out.unk, r);
+    else if (!p.own) yAdd(out.dark, r);
+    else if (p.date.slice(0, 4) !== Y.year) yAdd(out.old, r);
+    else rows.push([r, +p.date.slice(5, 7)]);
+  }
+  const mon = Array.from({length: nowM}, (_, i) => y0({m: i + 1, posts: 0, ran: new Set(), sold: new Set()}));
+  for (const [k, n] of Object.entries(Y.count)) { const [m, b] = k.split('|'); const x = mon[+m.slice(5) - 1]; if (x && (!br || b === br)) x.posts += n; }
+  for (const [r, m] of rows) { const x = mon[m - 1]; if (!x) continue; yAdd(x, r); if (r[3] > 0) x.ran.add(r[0]); if (r[5] > 0) x.sold.add(r[0]); }
+  mon.forEach(yCost);
+  const scope = sel ? mon.filter(x => x.m === sel) : mon, tot = y0({posts: 0, ran: new Set(), sold: new Set()});
+  scope.forEach(x => { tot.spend += x.spend; tot.msgs += x.msgs; tot.buys += x.buys; tot.posts += x.posts; x.ran.forEach(c => tot.ran.add(c)); x.sold.forEach(c => tot.sold.add(c)); });
+  yCost(tot);
+
+  const S = Y.sync || {}, adm = D.me.team === 'admin', has = Y.rows.length > 0;
+  $('#yHead').textContent = `ผลงาน${sel ? mLong(yM(sel)) : 'ทั้งปี ' + (+Y.year + 543)}${br ? ' · ' + br : ''}`;
+  $('#ySub').textContent = has ? `ลงโพสต์ ${fmt(tot.posts)} โพสต์ ยิงแอด ${fmt(tot.ran.size)} โพสต์ มีจอง ${fmt(tot.sold.size)} โพสต์` : 'ยังไม่มีข้อมูลของปีนี้';
+  const miss = (S.notes || []).length;
+  $('#ySync').hidden = !(S.running || !S.done || miss);
+  $('#ySyncT').textContent = S.running ? `กำลังดึงข้อมูลย้อนหลัง (${S.pct || 0}%) ตัวเลขยังไม่ครบ ปิดหน้านี้ได้ ระบบทำต่อเอง`
+    : !S.done ? 'ยังไม่ได้ดึงข้อมูลย้อนหลัง ใช้เวลาเบื้องหลังราว 1–2 วัน' + (adm ? '' : ' ให้หัวหน้าฝ่ายกดเริ่ม')
+    : `ดึงไม่ได้บางส่วน: ${S.notes.map(n => `${n.l}${n.m.length ? ` ${n.m.length > 3 ? n.m.length + ' เดือน' : n.m.map(m => Y_TH[m - 1]).join(' ')}` : ''} (${n.e})`).join(' · ')}`;
+  $('#yStart').hidden = !adm || S.running || (S.done && !miss);
+  $('#yStart').textContent = S.done ? 'ลองดึงใหม่' : 'ดึงข้อมูลย้อนหลังตั้งแต่ 1 ม.ค. 2026';
+
+  $('#yKpis').innerHTML = [['จำนวนจอง', fmt(tot.buys), 1], ['งบ/จอง', baht(tot.cpb)], ['จำนวนทัก', fmt(tot.msgs)], ['งบ/ทัก', baht(tot.cpm)], ['ค่าใช้จ่ายรวม', baht(tot.spend)], ['โพสต์ที่ลง', fmt(tot.posts)]]
+    .map(([l, v, hot]) => `<div class="kpi${hot ? ' hot' : ''}"><span>${l}</span><div class="num">${v}</div></div>`).join('');
+  const mx = Math.max(1, ...mon.map(x => x.buys));
+  $('#yMon').innerHTML = `<thead><tr><th>เดือน</th><th class="n">โพสต์ที่ลง</th><th class="n">โพสต์ที่ยิงแอด</th><th class="n">โพสต์ที่มีจอง</th><th class="n">ค่าใช้จ่าย</th><th class="n">จำนวนทัก</th><th class="n">งบ/ทัก</th><th class="n">จำนวนจอง</th><th class="n">งบ/จอง</th></tr></thead><tbody>${
+    mon.map(x => `<tr data-m="${x.m}" class="${x.m === sel ? 'sel' : ''}${x.posts || x.spend ? '' : ' nodata'}"><td><button type="button" class="mbtn" aria-pressed="${x.m === sel}">${esc(mLong(yM(x.m)))}</button></td><td class="n" data-l="โพสต์ที่ลง">${fmt(x.posts)}</td><td class="n" data-l="โพสต์ที่ยิงแอด">${fmt(x.ran.size)}</td><td class="n" data-l="โพสต์ที่มีจอง">${fmt(x.sold.size)}</td><td class="n" data-l="ค่าใช้จ่าย">${baht(x.spend)}</td><td class="n" data-l="จำนวนทัก">${fmt(x.msgs)}</td><td class="n" data-l="งบ/ทัก">${baht(x.cpm)}</td><td class="n" data-l="จำนวนจอง"><span class="ybar" style="--w:${(x.buys / mx * 100).toFixed(1)}%" aria-hidden="true"></span><b>${fmt(x.buys)}</b></td><td class="n" data-l="งบ/จอง">${baht(x.cpb)}</td></tr>`).join('')}</tbody>`;
+
+  renderYearList(rows.filter(x => !sel || x[1] === sel), {sel, br, nowM});
+  const ex = [[out.old, 'โพสต์ของปีก่อน'], [out.dark, 'โพสต์ที่สร้างจากตัวจัดการโฆษณา'], [out.unk, 'แอดที่ไม่รู้วันโพสต์ เช่น โพสต์ถูกลบ']]
+    .filter(([a]) => a.spend >= 1).map(([a, t]) => `${t} (${baht(a.spend)} ได้ ${fmt(a.buys)} จอง)`);
+  $('#yNote').textContent = (posted ? `ผลแอดนับเข้าเดือนที่โพสต์ ตั้งแต่วันโพสต์จนถึงล่าสุด เหมือนเมนูคอนเทนต์ใหม่${ex.length ? ' · ไม่รวม' + ex.join(', ') : ''}` : 'ผลแอดนับตามเดือนที่ใช้เงินจริง รวมโพสต์เก่าและโพสต์ที่สร้างจากตัวจัดการโฆษณาด้วย')
+    + ` · จำนวนจองในหน้านี้นับจากจำนวนครั้งที่ซื้อ ไม่ใช่มูลค่าการซื้อ เพราะบางเดือนมีคำสั่งซื้อที่ใส่ราคาจริงแทน 1 บาท${S.done ? ' · ดึงล่าสุด ' + S.done.replace('T', ' ').slice(0, 16) : ''}`;
+}
+function renderYearList(rows, {sel, br, nowM}) {
+  const spend = {}; rows.forEach(([r]) => { spend[r[0]] = (spend[r[0]] || 0) + r[3]; });
+  const cids = Object.keys(spend).sort((a, b) => spend[b] - spend[a]), P = Y.posts;
+  let grp = {};
+  if ($('#ySame').checked) {
+    seedHashes(cids.map(c => [P[c].id, P[c].h]));
+    // คำนวณรหัสรูปเฉพาะตัวที่ใช้งบมากสุดก่อน ทั้งปีมีหลายพันรูป เลือกทีละเดือนจะครบกว่า
+    ensureHashes(cids.slice(0, Y_HASH).map(c => ({id: P[c].id, url: P[c].img})), renderYear);
+    grp = yGroups(cids.map(c => ({k: c, h: IH[P[c].id]})));
+  }
+  const per = {};
+  for (const [r] of rows) {
+    const k = grp[r[0]] || r[0], p = P[r[0]];
+    const a = per[k] || (per[k] = y0({cid: r[0], cids: new Set(), br: new Set(), posted: p.date, by: Array(12).fill(0), sp: Array(12).fill(0)}));
+    yAdd(a, r); a.cids.add(r[0]); a.br.add(r[1]); a.by[r[2] - 1] += r[5]; a.sp[r[2] - 1] += r[3];
+    if (p.date && (!a.posted || p.date < a.posted)) a.posted = p.date;
+    if (!P[a.cid].img && p.img) a.cid = r[0];
+  }
+  const list = Object.values(per).map(yCost), {k, dir} = ySort;
+  list.sort((a, b) => a[k] == null ? (b[k] == null ? b.spend - a.spend : 1) : b[k] == null ? -1 : (k === 'posted' ? a[k].localeCompare(b[k]) : a[k] - b[k]) * dir || b.spend - a.spend);
+  $('#ySort').value = k + (dir > 0 ? '+' : '-');
+  $('#yTblHead').textContent = `เทียบแต่ละคอนเทนต์ · ${sel ? mLong(yM(sel)) : 'ทั้งปี'} (${fmt(list.length)} คอนเทนต์ที่ยิงแอด)`;
+  const th = (key, label) => `<th class="n sortable${k === key ? ' on' : ''}" data-k="${key}" aria-sort="${k === key ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button">${label}<i>${k === key ? (dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
+  const spark = a => { const mx = Math.max(1, ...a.by), t = a.by.map((n, i) => a.sp[i] || n ? `${Y_TH[i]} จอง ${fmt(n)} (${baht(a.sp[i])})` : '').filter(Boolean).join(', ');
+    return `<span class="ysp" role="img" title="${esc(t)}" aria-label="${esc(t)}">${a.by.slice(0, nowM).map(n => `<i class="${n ? '' : 'z'}" style="--h:${n ? Math.max(12, n / mx * 100).toFixed(0) : 6}%"></i>`).join('')}</span>`; };
+  const card = a => {
+    const p = P[a.cid], url = fbUrl(p.url || (/^\d+_\d+$/.test(p.id) ? 'https://www.facebook.com/' + p.id : '')), t = p.title || (p.id.startsWith('AD:') ? 'แอด ' + p.id.slice(3) : 'โพสต์ ' + p.id.split('_').pop());
+    const name = `${p.code ? `<span class="code">${esc(p.code)}</span> ` : ''}<span class="clamp2">${esc(t)}</span>`;
+    return `<div class="withth">${thumb({thumb: p.img, url, type: p.type}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${a.cids.size > 1 ? `<div class="mute" style="font-size:12px">รวม ${a.cids.size} โพสต์ที่รูปเหมือนกัน</div>` : ''}</div></div>`;
+  };
+  $('#yTbl').innerHTML = list.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}${th('msgs', 'จำนวนทัก')}${th('cpm', 'งบ/ทัก')}${th('buys', 'จำนวนจอง')}${th('cpb', 'งบ/จอง')}<th>จองแต่ละเดือน (ม.ค.–${Y_TH[nowM - 1]})</th>${th('posted', 'วันที่โพสต์')}${th('spend', 'ค่าใช้จ่าย')}</tr></thead><tbody>${
+    list.slice(0, yShow).map(a => `<tr><td style="min-width:240px">${card(a)}</td>${br ? '' : `<td data-l="สาขา">${esc([...a.br].join(', '))}</td>`}<td class="n" data-l="จำนวนทัก">${fmt(a.msgs)}</td><td class="n" data-l="งบ/ทัก">${baht(a.cpm)}</td><td class="n" data-l="จำนวนจอง"${a.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(a.buys)}</td><td class="n" data-l="งบ/จอง">${baht(a.cpb)}</td><td data-l="จองแต่ละเดือน">${spark(a)}</td><td class="n" data-l="วันที่โพสต์">${a.posted ? dYear(a.posted) : '–'}</td><td class="n" data-l="ค่าใช้จ่าย">${baht(a.spend)}</td></tr>`).join('')}</tbody>`
+    : '<tbody><tr><td class="empty" style="border:0">ไม่มีคอนเทนต์ที่ยิงแอดในช่วงนี้</td></tr></tbody>';
+  $('#yMoreP').hidden = list.length <= yShow;
+  $('#yMore').textContent = `ดูเพิ่มอีก ${fmt(Math.min(Y_PAGE, list.length - yShow))} จาก ${fmt(list.length - yShow)} คอนเทนต์`;
+}
+$('#yYear').onchange = () => loadYear(true);
+$('#yMonth').onchange = $('#yBranch').onchange = $('#ySame').onchange = () => { yShow = Y_PAGE; renderYear(); };
+$('#yMode').onclick = e => { const b = e.target.closest('[data-ym]'); if (!b) return; yMode = b.dataset.ym; store.set('cad_ymode', yMode); yShow = Y_PAGE; renderYear(); };
+$('#yMon').onclick = e => {
+  const tr = e.target.closest('tr[data-m]'); if (!tr) return;
+  const m = tr.dataset.m; $('#yMonth').value = $('#yMonth').value === m ? '' : m; yShow = Y_PAGE; renderYear();   // กดเดือนเดิมซ้ำ = กลับไปดูทั้งปี
+  if (e.target.closest('.mbtn')) $(`#yMon tr[data-m="${m}"] .mbtn`).focus({preventScroll: true});
+};
+$('#yTbl').onclick = e => { const h = e.target.closest('th[data-k]'); if (!h) return; const k = h.dataset.k; ySort = ySort.k === k ? {k, dir: -ySort.dir} : {k, dir: R_DIR[k]}; renderYear(); };
+$('#ySort').onchange = () => { const v = $('#ySort').value; ySort = {k: v.slice(0, -1), dir: v.endsWith('+') ? 1 : -1}; renderYear(); };
+$('#yMore').onclick = () => { yShow += Y_PAGE; renderYear(); };
+$('#yStart').onclick = async () => {
+  const b = $('#yStart'); b.disabled = true;
+  try { Y.sync = await api('yearStart'); renderYear(); toast('เริ่มดึงข้อมูลย้อนหลังแล้ว'); } catch (err) { toast('เริ่มไม่สำเร็จ: ' + err.message); }
+  b.disabled = false;
 };
 
 /* ---------------- start ---------------- */

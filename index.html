@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798430000">
+<link rel="stylesheet" href="style.css?v=1798450000">
 </head>
 <body>
 <header><div class="wrap">
@@ -18,6 +18,7 @@
     <a href="#ai" data-v="ai" data-teams="admin ads exec">วิเคราะห์ &amp; แชต AI</a>
     <a href="#report" data-v="report" data-teams="admin content ads exec">ผลแอดรายคอนเทนต์</a>
     <a href="#fresh" data-v="fresh" data-teams="admin content ads exec">คอนเทนต์ใหม่</a>
+    <a href="#year" data-v="year" data-teams="admin content ads exec">ผลงานทั้งปี</a>
     <a href="#import" data-v="import" data-teams="admin ads">ผลแอด</a>
     <a href="#leads" data-v="leads">แอดมินรับจอง</a>
     <a href="#orders" data-v="orders" data-teams="admin content ads exec">คำสั่งซื้อ</a>
@@ -230,6 +231,35 @@
 
 <!-- ===== Ad results ===== -->
 <!-- ===== รายงานแอดรายคอนเทนต์ (จากชีตรายงานรายวัน) ===== -->
+<section id="v-year" hidden>
+  <div class="bar card tools">
+    <label style="flex:0 1 110px">ปี<select id="yYear"></select></label>
+    <label style="flex:1 1 160px">เดือน<select id="yMonth"><option value="">ทั้งปี</option></select></label>
+    <label style="flex:1 1 150px">สาขา<select id="yBranch"><option value="">ทุกสาขา</option></select></label>
+    <div class="seg" id="yMode" role="group" aria-label="วิธีนับผล">
+      <button type="button" data-ym="posted">ตามเดือนที่โพสต์</button><button type="button" data-ym="ran">ตามเดือนที่ยิง</button>
+    </div>
+    <label class="chk" style="flex:0 1 auto;align-self:end;padding-bottom:10px"><input type="checkbox" id="ySame" checked>รวมโพสต์ที่รูปเหมือนกัน</label>
+    <label style="flex:1 1 170px">เรียงตาม<select id="ySort"><option value="buys-">จำนวนจอง มาก → น้อย</option><option value="buys+">จำนวนจอง น้อย → มาก</option><option value="cpb-">งบ/จอง แพง → ถูก</option><option value="cpb+">งบ/จอง ถูก → แพง</option><option value="msgs-">จำนวนทัก มาก → น้อย</option><option value="msgs+">จำนวนทัก น้อย → มาก</option><option value="cpm-">งบ/ทัก แพง → ถูก</option><option value="cpm+">งบ/ทัก ถูก → แพง</option><option value="spend-">ค่าใช้จ่าย มาก → น้อย</option><option value="spend+">ค่าใช้จ่าย น้อย → มาก</option><option value="posted-">วันที่โพสต์ ล่าสุดก่อน</option><option value="posted+">วันที่โพสต์ เก่าสุดก่อน</option></select></label>
+  </div>
+  <div>
+    <h1 id="yHead">ผลงานทั้งปี</h1>
+    <p class="sub" id="ySub">กำลังโหลด…</p>
+  </div>
+  <div class="banner ysync" id="ySync" hidden><span id="ySyncT"></span><button type="button" class="pri" id="yStart" hidden>ดึงข้อมูลย้อนหลังตั้งแต่ 1 ม.ค. 2026</button></div>
+  <div class="kpis" id="yKpis"></div>
+  <div class="card panel">
+    <h2>เทียบแต่ละเดือน</h2>
+    <div class="scroll"><table class="days" id="yMon"></table></div>
+  </div>
+  <div class="card panel">
+    <h2 id="yTblHead">เทียบแต่ละคอนเทนต์</h2>
+    <div class="scroll"><table class="stack" id="yTbl"></table></div>
+    <p id="yMoreP" hidden><button type="button" id="yMore"></button></p>
+  </div>
+  <p class="mute" id="yNote"></p>
+</section>
+
 <section id="v-report" hidden>
   <div class="bar card tools">
     <label style="flex:1 1 160px">เดือน<select id="rMonth"><option value="">กำหนดช่วงเอง</option></select></label>
@@ -426,6 +456,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798430000"></script>
+<script src="app.js?v=1798450000"></script>
 </body>
 </html>

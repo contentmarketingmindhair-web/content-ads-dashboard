@@ -525,3 +525,15 @@ body.lnbg main{padding-top:24px}
 .lnkpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 .lnfil{display:grid;grid-template-columns:1fr 1fr}.lnfil button{padding:6px 8px}
 }
+
+/* ผลงานทั้งปี */
+.ysync{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin:0}
+#yMon .mbtn{all:unset;cursor:pointer;font-weight:600;color:var(--acc)}
+#yMon .mbtn:focus-visible{outline:2px solid var(--acc);outline-offset:3px;border-radius:4px}
+#yMon tr.nodata{color:var(--mute)}
+.ybar{display:inline-block;vertical-align:middle;width:90px;height:10px;margin-inline-end:8px;border-radius:0 5px 5px 0;background:linear-gradient(var(--acc),var(--acc)) 0/var(--w) 100% no-repeat,var(--soft)}
+.ysp{display:inline-flex;align-items:flex-end;gap:2px;height:32px}
+.ysp i{display:block;width:7px;min-height:2px;height:var(--h);border-radius:2px 2px 0 0;background:var(--acc)}
+.ysp i.z{background:var(--line)}
+@media(max-width:600px){.ybar{display:none}#yMode{display:flex;flex:1 1 100%}#yMode button{flex:1}}
+@media(max-width:600px){#yMon th,#yMon td{padding-inline:8px;white-space:nowrap}#yMon td:first-child,#yMon th:first-child{position:sticky;left:0;z-index:2;background:var(--card);box-shadow:1px 0 0 var(--line)}}
