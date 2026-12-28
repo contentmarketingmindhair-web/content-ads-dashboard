@@ -1935,11 +1935,21 @@ function yearRunNow() {
   continueYear('hand');
   console.log(JSON.stringify({ state: yearState_(), progress: yearProgress_() }));
 }
+/** งานรอบกลางคืนเหลือแค่เก็บสำเนารูป (เริ่มรอบใหม่ทับได้ ไม่เสียงาน) */
+function yearOnlyThumbs_(st) { return !!st.nightly && !st.fail.length && st.i >= yearUnits_(st).length - 1; }
+function yearDone_(st) {
+  const props = PropertiesService.getScriptProperties();
+  if (!st.nightly || st.notes.length) props.setProperty('YEAR_NOTES', JSON.stringify(st.notes));
+  props.setProperty('YEAR_DONE', now_());
+  log_('ตั้งเวลา', st.nightly ? 'ดึงผลงานเดือนนี้' : 'ดึงผลงานทั้งปีเสร็จ', { from: st.from, to: st.to, notes: st.notes.length });
+}
 /** ทุกคืนตี 5: ดึงเดือนนี้ใหม่ (7 วันแรกของเดือนดึงเดือนก่อนด้วย เพราะ Meta ยังนับยอดย้อนหลังให้) */
 function yearNightly() {
-  if (yearState_() || !PropertiesService.getScriptProperties().getProperty('YEAR_DONE')) return;   // ยังไม่เคยดึงทั้งปี หรือกำลังดึงอยู่
+  const old = yearState_();
+  if (!PropertiesService.getScriptProperties().getProperty('YEAR_DONE')) return;   // ยังไม่เคยดึงทั้งปี
+  if (old && !yearOnlyThumbs_(old)) return;   // กำลังดึงอยู่ (ถ้าเหลือแค่เก็บรูป เริ่มรอบใหม่ได้ รูปที่เหลือทำต่อท้ายรอบนี้)
   const today = fmtDate_(new Date()), m = today.slice(0, 7);
-  yearSave_({ from: +today.slice(8, 10) <= 7 ? dayAdd_(m + '-01', -1).slice(0, 7) : m, to: m, i: 0, fail: [], notes: [], at: now_(), nightly: true });
+  yearSave_({ from: +today.slice(8, 10) <= 7 ? dayAdd_(m + '-01', -1).slice(0, 7) : m, to: m, i: 0, fail: [], notes: [], at: now_(), nightly: true, day: old ? old.day : '', used: old ? old.used : 0 });
   continueYear();
 }
 /** รายการงานย่อย: โพสต์ (เพจ × เดือน) → ผลแอด (บัญชี × เดือน) → Post ID ของแอด (บัญชี) → ข้อมูลโพสต์ที่ยังขาด → รูป */
@@ -1972,7 +1982,8 @@ function continueYear(e) {
   props.setProperty('YEAR_BUSY', String(Date.now()));
   const t0 = Date.now(), day = Utilities.formatDate(new Date(), 'America/Los_Angeles', 'yyyy-MM-dd');   // โควตาของ Google เริ่มนับใหม่ตามเวลานี้
   if (st.day !== day) { st.day = day; st.used = 0; }
-  if (!byHand && st.used >= YEAR_DAY_MS) { yearNext_(3 * 3600000); props.deleteProperty('YEAR_BUSY'); return; }
+  const cap = YEAR_DAY_MS - (yearOnlyThumbs_(st) ? 15 * 60000 : 0);   // เก็บรูปหยุดก่อน เหลือเวลาไว้ดึงตัวเลขรอบกลางคืน
+  if (!byHand && st.used >= cap) { yearNext_(3 * 3600000); props.deleteProperty('YEAR_BUSY'); return; }
   yearNext_(10 * 60000);   // เผื่อรอบนี้ถูกตัดกลางทาง จะมีรอบถัดไปมาทำต่อ
   let wait = 60000, finished = false;
   const left = function () { return YEAR_RUN_MS - (Date.now() - t0); };
@@ -1983,6 +1994,9 @@ function continueYear(e) {
       const again = st.i >= units.length, idx = again ? st.fail[0] : st.i;
       if (again && !st.fail.length) { finished = true; break; }
       const u = units[idx];
+      if (u && u.k === 'thumbs' && !st.nightly && !st.fail.length) {   // ข้อมูลครบแล้ว เหลือเก็บสำเนารูปซึ่งใช้เวลาหลายวัน ให้ทำเบื้องหลังโดยไม่กันรอบกลางคืน
+        yearDone_(st); st.nightly = true; st.notes = []; yearSave_(st);
+      }
       let more = false;
       try {
         if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m) : u.k === 'story' ? yearStoryUnit_(u.a, st, left) : u.k === 'fill' ? yearFill_(left, toks) : yearThumbs_(left);
@@ -2001,9 +2015,7 @@ function continueYear(e) {
     if (!byHand) st.used = (st.used || 0) + (Date.now() - t0);
     if (finished) {
       props.deleteProperty('YEAR_SYNC');
-      if (!st.nightly || st.notes.length) props.setProperty('YEAR_NOTES', JSON.stringify(st.notes));
-      props.setProperty('YEAR_DONE', now_());
-      log_('ตั้งเวลา', st.nightly ? 'ดึงผลงานเดือนนี้' : 'ดึงผลงานทั้งปีเสร็จ', { from: st.from, to: st.to, notes: st.notes.length });
+      yearDone_(st);
       yearNext_(null);
     } else { yearSave_(st); yearNext_(wait); }
     props.deleteProperty('YEAR_BUSY');
