@@ -1860,7 +1860,7 @@ function adReport(from, to, posted) {
   contents.forEach(function (c) {
     [c.code, c.post_id ? 'POST:' + c.post_id : ''].forEach(function (k) {
       if (!k || !want[k] || codes[k]) return;
-      codes[k] = { code: c.code, title: str_(c.title, 200), url: str_(c.url, 500) };
+      codes[k] = { code: c.code, title: str_(c.title, 200), url: str_(c.url, 500), vinfo: c.vinfo };
       if (/^https:/.test(c.thumb)) imgs[k] = c.thumb;
     });
   });
@@ -1883,6 +1883,7 @@ function adReport(from, to, posted) {
     if (str_(y.status) === 'page') own[k] = 1;
     if (!dates[k] && ymd_(y.date)) dates[k] = ymd_(y.date);
     if (!codes[k] && (str_(y.title) || str_(y.url))) codes[k] = { code: '', title: str_(y.title, 200) || adName[k] || '', url: str_(y.url, 500) };
+    if (codes[k] && !codes[k].vinfo) codes[k].vinfo = str_(y.vinfo, 40);
     if (/^https:/.test(str_(y.picture)) && (!imgs[k] || !isCachedImg_(imgs[k]))) imgs[k] = str_(y.picture, 2000);
     if (!hashes[k] && str_(y.ihash)) hashes[k] = str_(y.ihash, 64);
   });
@@ -2367,7 +2368,7 @@ function yearReport(year) {
   const br = function (pid) { return names[mainPage_(pid)] || 'ไม่ระบุสาขา'; }, tail = function (id) { return id.split('_').pop(); };
   const tally = function (date, pid) { if (date.slice(0, 4) !== year || date > today) return; const k = date.slice(0, 7) + '|' + br(pid); count[k] = (count[k] || 0) + 1; };
   contents.forEach(function (c) {
-    meta[c.code] = { id: c.post_id || c.code, code: c.code, title: str_(c.title, 160), url: c.url, img: c.thumb, date: c.date, type: c.type, h: c.ihash, own: 1 };
+    meta[c.code] = { id: c.post_id || c.code, code: c.code, title: str_(c.title, 160), url: c.url, img: c.thumb, date: c.date, type: c.type, h: c.ihash, vinfo: c.vinfo, own: 1 };
     if (c.post_id) byTail[tail(c.post_id)] = c.code;
     tally(c.date, c.page_id);
   });
@@ -2375,7 +2376,7 @@ function yearReport(year) {
     const id = str_(r.post_id), t = tail(id), date = ymd_(r.date), own = str_(r.status) === 'page';
     if (!id || byTail[t]) return;   // มีในบันทึกคอนเทนต์แล้ว
     byTail[t] = id;
-    meta[id] = { id: id, code: '', title: str_(r.title, 160), url: str_(r.url), img: str_(r.picture, 2000), date: date, type: str_(r.type), h: str_(r.ihash, 64), own: own ? 1 : 0 };
+    meta[id] = { id: id, code: '', title: str_(r.title, 160), url: str_(r.url), img: str_(r.picture, 2000), date: date, type: str_(r.type), h: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40), own: own ? 1 : 0 };
     if (own) tally(date, r.page_id);
   });
   const agg = {}, posts = {}, yearsSeen = {};

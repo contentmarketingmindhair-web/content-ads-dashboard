@@ -1288,20 +1288,31 @@ function yGroups(items) {
  *  items = [{k, h, title, date, type, url, page}] คืน k -> คีย์กลุ่ม */
 const VID_DAYS = 14;
 const isVideo = ({type, url}) => /รีล|วิดีโอ/.test(type || '') || /\/(reel|videos)\//.test(url || '');
+/** เวลาโพสต์ (นาที) และความยาวคลิป (วินาที) จากช่อง vinfo */
+const clipInfo = ({vinfo}) => { const [at, len] = String(vinfo || '').split('|').map(Number); return at && len ? {at, len} : null; };
+/** เพจและแคปชันเดียวกัน: ยาวเท่ากันและโพสต์ห่างกันไม่เกิน 14 นาที = คลิปเดียวกันแม้ภาพปกคนละมุม, ยาวต่างกันชัด = คนละคลิป (false), บอกไม่ได้ = null */
+function sameClip(a, b) {
+  if (!a || !b) return null;
+  const d = Math.abs(a.len - b.len), t = Math.abs(a.at - b.at);
+  return d > .05 ? false : d <= .025 && t <= 14 ? true : null;
+}
 /** คู่ที่น่าจะเป็นคลิปเดียวกันจากภาพปก ในกลุ่มที่แคปชันเดียวกัน ตัวเลขมาจากการเทียบคลิปจริงราว 1,300 คลิป:
  *  ต่างไม่เกิน 48 จุด = คลิปเดียวกัน (โพสต์ห่างกันได้ 14 วัน), คนละลูกค้าเริ่มพบที่ราว 65 จุดขึ้นไป
  *  ระหว่างนั้นรับเฉพาะคู่ในเพจและวันเดียวกันที่ใกล้กันที่สุดของทั้งสองฝั่ง */
 function nearVideos(items) {
   const out = [], by = {};
-  for (const x of items) if (x.h && x.date && isVideo(x)) { const t = String(x.title || '').replace(/[\s"“”]+/g, ''); if (t) (by[t] = by[t] || []).push({k: x.k, b: hBits(x.h), d: Date.parse(x.date), p: x.page + '|' + x.date}); }
+  for (const x of items) if (x.date && isVideo(x) && (x.h || clipInfo(x))) { const t = String(x.title || '').replace(/[\s"“”]+/g, ''); if (t) (by[t] = by[t] || []).push({k: x.k, b: x.h ? hBits(x.h) : null, c: clipInfo(x), d: Date.parse(x.date), p: x.page + '|' + x.date}); }
   for (const l of Object.values(by)) {
     const near = l.map(() => ({i: -1, n: 999, n2: 999}));   // ตัวใกล้สุดในเพจ/วันเดียวกัน และระยะของอันดับ 2
     const see = (i, j, n) => { const a = near[i]; if (n < a.n) { a.n2 = a.n; a.n = n; a.i = j; } else if (n < a.n2) a.n2 = n; };
     for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
       if (Math.abs(l[i].d - l[j].d) > VID_DAYS * 864e5) continue;
+      const same = l[i].p === l[j].p ? sameClip(l[i].c, l[j].c) : null;
+      if (same) out.push([l[i].k, l[j].k]);
+      if (!l[i].b || !l[j].b) continue;
       const n = hDiff(l[i].b, l[j].b);
       if (n <= 48) out.push([l[i].k, l[j].k]);
-      if (l[i].p === l[j].p) { see(i, j, n); see(j, i, n); }
+      if (l[i].p === l[j].p && same !== false) { see(i, j, n); see(j, i, n); }
     }
     near.forEach((a, i) => {
       if (a.i < i || near[a.i].i !== i || a.n <= 48) return;
