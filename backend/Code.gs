@@ -1888,11 +1888,12 @@ const YEAR_RATE_RE = /request limit|too many calls|rate limit|limit reached/i;
 
 function yearSheet_(name) {
   let s = ss_().getSheetByName(name);
-  if (!s) {
-    s = ss_().insertSheet(name);
+  if (!s) s = ss_().insertSheet(name);
+  if (!s.getLastRow()) {   // แท็บใหม่ หรือครั้งก่อนสร้างค้างเพราะชีตหมดเวลา ใส่หัวตารางเป็นขั้นสุดท้าย
     s.getRange('A:Z').setNumberFormat('@');
-    s.getRange(1, 1, 1, SH[name].length).setValues([SH[name]]).setFontWeight('bold');
     s.setFrozenRows(1);
+    s.getRange(1, 1, 1, SH[name].length).setFontWeight('bold').setValues([SH[name]]);
+    SpreadsheetApp.flush();
   }
   return s;
 }
