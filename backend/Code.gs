@@ -2155,7 +2155,7 @@ function yearFill_(left, toks) {
       const pid = id.split('_')[0], tk = yearToken_(pid, toks);
       if (!tk) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'no_access' }); return; }
       at.push(id);
-      reqs.push({ url: 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + id + '?fields=id,created_time,message,permalink_url,status_type,full_picture,is_published,attachments{media_type}',
+      reqs.push({ url: 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + id + '?fields=' + encodeURIComponent('id,created_time,message,permalink_url,status_type,full_picture,is_published,attachments{media_type}'),
         headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true });
     });
     if (reqs.length) UrlFetchApp.fetchAll(reqs).forEach(function (rs, j) {
