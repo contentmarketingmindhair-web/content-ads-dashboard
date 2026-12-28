@@ -2149,8 +2149,8 @@ function yearFill_(left, toks) {
   const ids = Object.keys(need).sort(function (a, b) { return need[b] - need[a]; });   // ค่าแอดมากก่อน
   let buf = [], i = 0;
   const flush = function () { yearPutPosts_(buf); buf = []; };
-  for (; i < ids.length && left() > 0; i += 25) {
-    const part = ids.slice(i, i + 25), reqs = [], at = [];
+  for (; i < ids.length && left() > 0; i += 10) {   // มากกว่านี้ Google ตัดด้วย rateMax
+    const part = ids.slice(i, i + 10), reqs = [], at = [];
     part.forEach(function (id) {
       const pid = id.split('_')[0], tk = yearToken_(pid, toks);
       if (!tk) { buf.push({ post_id: id, page_id: mainPage_(pid), date: '', status: 'no_access' }); return; }
@@ -2158,7 +2158,12 @@ function yearFill_(left, toks) {
       reqs.push({ url: 'https://graph.facebook.com/' + GRAPH_VERSION + '/' + id + '?fields=' + encodeURIComponent('id,created_time,message,permalink_url,status_type,full_picture,is_published,attachments{media_type}'),
         headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true });
     });
-    if (reqs.length) UrlFetchApp.fetchAll(reqs).forEach(function (rs, j) {
+    let res = [];
+    for (let t = 0; reqs.length && !res.length; t++) {
+      try { res = UrlFetchApp.fetchAll(reqs); }
+      catch (e) { if (t >= 3) { flush(); throw e; } Utilities.sleep(3000 * (t + 1)); }
+    }
+    res.forEach(function (rs, j) {
       const id = at[j], pid = id.split('_')[0];
       let b = null; try { b = JSON.parse(rs.getContentText() || '{}'); } catch (e) {}
       if (b && b.error && YEAR_RATE_RE.test(b.error.message)) { flush(); throw new Error(b.error.message); }
@@ -2167,7 +2172,7 @@ function yearFill_(left, toks) {
       buf.push(yearPost_(b, pid, b.is_published === false ? 'dark' : 'page'));
     });
     if (buf.length >= 300) flush();   // แต่ละครั้งต้องอ่านทั้งแท็บ เขียนทีละมากจึงเร็วกว่า
-    Utilities.sleep(500);
+    Utilities.sleep(700);
   }
   flush();
   return i < ids.length;
