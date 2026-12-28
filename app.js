@@ -48,7 +48,7 @@ function capi(action, ...args) {
 function showGate(msg) {
   store.del(PIN_KEY); store.del(CACHE_KEY);
   document.querySelectorAll('main > section').forEach(s => s.hidden = true);
-  $('#gate').hidden = false; $('#who').textContent = ''; document.body.classList.add('locked');
+  $('#gate').hidden = false; $('#who').textContent = ''; document.body.classList.add('locked'); document.body.classList.remove('lnbg');
   $('#pinErr').textContent = msg && !/ไม่ถูกต้อง/.test(msg) ? msg : (msg ? 'PIN ไม่ถูกต้อง' : '');
   $('#pin').focus();
 }
@@ -131,7 +131,7 @@ function simGroups(items) {
 }
 
 /* ---------------- routing / roles ---------------- */
-const views = ['dashboard', 'content', 'ads', 'ai', 'import', 'report', 'fresh', 'leads', 'orders', 'fix'];
+const views = ['dashboard', 'content', 'ads', 'ai', 'import', 'report', 'fresh', 'leads', 'orders', 'fix', 'line'];
 const can = v => { const a = document.querySelector(`nav a[data-v="${v}"]`); const t = a && a.dataset.teams; return !t || (D && D.me && (D.me.team === 'admin' || t.split(' ').includes(D.me.team))); };
 function route() {
   if (!D) return;
@@ -143,6 +143,8 @@ function route() {
   for (const x of views) if (x !== 'fresh') $('#v-' + x).hidden = x !== sec;
   if (sec === 'report') setReportMode(v === 'fresh');
   if (sec === 'ai') openAi();
+  document.body.classList.toggle('lnbg', sec === 'line');
+  if (sec === 'line') openLine();
   document.querySelectorAll('nav a').forEach(a => a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 addEventListener('hashchange', route);
@@ -1585,6 +1587,70 @@ function renderAll() {
   $('#hello').hidden = false; $('#hello').innerHTML = `<b>สวัสดี ${esc(D.me.name)}</b> <span>${esc(HELLO[D.me.team] || '')}</span>`;
   renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); renderOrders(); renderFixMenu(); route();
 }
+
+/* ---------------- ตรวจแท็กแชต LINE รายวัน (ผลจากระบบตรวจแท็ก อ่านอย่างเดียว) ---------------- */
+let LN = null, lnDay = '', lnF = '', lnSeq = 0;   // lnDay '' = ทั้งเดือน, lnF '' = ทุกสถานะ
+const LN_ST = [['open', 'ยังไม่ได้แก้'], ['unsure', 'ไม่แน่ใจ รอตรวจ'], ['done', 'แก้แล้ว']];
+const lnSt = r => r.status === 'แก้แล้ว' ? 'done' : /ไม่แน่ใจ/.test(r.status) ? 'unsure' : 'open';
+const lnTodo = rows => rows.filter(r => lnSt(r) !== 'done').length;
+async function openLine(month = $('#lnMonth').value) {
+  const my = ++lnSeq, first = !LN || LN.month !== month;
+  if (!LN) $('#lnList').innerHTML = '<p class="mute">กำลังโหลด…</p>';
+  try {
+    const r = await api('tagAudit', month || ''); if (my !== lnSeq) return;
+    LN = r; fillSelect($('#lnMonth'), r.months.map(m => [m, mLong(m)]), r.month);
+    if (first || (lnDay && !r.days.some(d => d.date === lnDay))) { lnDay = r.days.map(d => d.date).sort().at(-1) || ''; lnF = ''; }
+    renderLine();
+    if (first) lnShowDay();
+  } catch (e) {
+    if (my !== lnSeq) return;
+    if (LN) { $('#lnMonth').value = LN.month; toast('โหลดไม่สำเร็จ: ' + e.message); return; }
+    $('#lnSub').textContent = 'ยังโหลดผลตรวจไม่ได้';
+    $('#lnList').innerHTML = `<p class="err" role="alert">โหลดไม่สำเร็จ: ${esc(e.message)}</p><button type="button" id="lnRetry">ลองใหม่</button>`;
+    $('#lnRetry').onclick = () => openLine();
+  }
+}
+/** เลื่อนแถบวันให้เห็นวันที่เลือก โดยไม่ขยับหน้าจอแนวตั้ง */
+function lnShowDay() { const b = $('#lnDays [aria-pressed=true]'), w = $('#lnDays'); if (b) w.scrollLeft = b.offsetLeft - w.offsetLeft - (w.clientWidth - b.offsetWidth) / 2; }
+function lnPick(d) { lnDay = d; lnF = ''; renderLine(); lnShowDay(); }
+function renderLine() {
+  const {days, rows, month, updated} = LN, by = Object.fromEntries(days.map(d => [d.date, d]));
+  $('#lnSub').textContent = updated ? `ข้อมูลอัปเดตล่าสุด ${rDay(updated.slice(0, 10))} ${updated.slice(11, 16)} น.` : 'ผลจากระบบตรวจแท็ก LINE OA';
+  $('#lnPrev').hidden = $('#lnNext').hidden = !lnDay;
+  if (!month) {
+    for (const s of ['#lnDays', '#lnKpis', '#lnFil', '#lnTitle']) $(s).innerHTML = '';
+    $('#lnList').innerHTML = '<p class="mute">ยังไม่มีผลตรวจ</p>'; return;
+  }
+  // แถบวัน: ตั้งแต่วันที่ 1 ถึงวันล่าสุดที่มีผล วันที่ไม่มีผลตรวจกดไม่ได้
+  const have = days.map(d => d.date).sort(), last = have.at(-1) || '', n = last ? +last.slice(8) : 0;
+  $('#lnDays').innerHTML = `<button type="button" data-d="" aria-pressed="${!lnDay}"><small>ทั้งเดือน</small><b>${mLabel(month).split(' ')[0]}</b><i>${lnTodo(rows) ? 'ค้าง ' + fmt(lnTodo(rows)) : 'ครบ'}</i></button>` +
+    Array.from({length: n}, (_, i) => {
+      const d = month + '-' + pad(i + 1), t = lnTodo(rows.filter(r => r.date === d)), ok = by[d];
+      return `<button type="button" data-d="${d}" aria-pressed="${d === lnDay}"${ok ? '' : ' disabled'}><small>${new Date(d + 'T00:00').toLocaleDateString('th-TH', {weekday: 'short'})}</small><b>${i + 1}</b><i>${!ok ? 'ไม่มีผล' : t ? 'ค้าง ' + fmt(t) : 'ครบ'}</i></button>`;
+    }).join('');
+  const at = have.indexOf(lnDay);
+  $('#lnPrev').disabled = at <= 0; $('#lnNext').disabled = at < 0 || at >= have.length - 1;
+  $('#lnTitle').textContent = lnDay ? new Date(lnDay + 'T00:00').toLocaleDateString('th-TH', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'}) : mLong(month);
+  const sel = days.filter(d => !lnDay || d.date === lnDay), sum = k => sel.reduce((a, d) => a + d[k], 0);
+  $('#lnKpis').innerHTML = [['checked', 'แชตที่ตรวจ'], ['booked', 'แชตที่มีการจอง'], ['chats', 'แชตที่พบแท็กไม่ตรง'], ['issues', 'จำนวนรายการที่พบ']]
+    .map(([k, l]) => `<div><b class="num">${fmt(sum(k))}</b><span>${l}</span></div>`).join('');
+  const inDay = rows.filter(r => !lnDay || r.date === lnDay);
+  $('#lnFil').innerHTML = [['', 'ทั้งหมด'], ...LN_ST].map(([k, l]) => `<button type="button" data-f="${k}" aria-pressed="${k === lnF}">${l} <b>${fmt(k ? inDay.filter(r => lnSt(r) === k).length : inDay.length)}</b></button>`).join('');
+  // รวมรายการของแชตเดียวกันในวันเดียวกัน แชตที่ยังค้างขึ้นก่อน
+  const g = new Map();
+  for (const r of inDay) if (!lnF || lnSt(r) === lnF) { const k = r.date + '|' + (r.chat || r.name); g.has(k) ? g.get(k).push(r) : g.set(k, [r]); }
+  const rank = xs => Math.min(...xs.map(r => LN_ST.findIndex(s => s[0] === lnSt(r))));
+  const list = [...g.values()].sort((a, b) => b[0].date.localeCompare(a[0].date) || rank(a) - rank(b) || a[0].name.localeCompare(b[0].name, 'th'));
+  $('#lnList').innerHTML = list.length ? `<div class="lncols" aria-hidden="true"><span>ลูกค้า</span><div><span>ปัญหา</span><span>ที่ควรเป็น</span><span>ตรวจโดย</span><span>การแก้ไข</span></div></div>` + list.map(xs => {
+    const c = xs[0], u = safeUrl(c.url);
+    return `<article class="lnc"><div class="lnwho"><div><h3>${esc(c.name || 'ไม่มีชื่อ')}</h3><small>${lnDay ? '' : dLabel(c.date) + ' · '}แชต ${esc(c.short)}</small></div>${u ? `<a class="lnopen" href="${esc(u)}" target="_blank" rel="noopener" aria-label="เปิดแชตของ ${esc(c.name)} ใน LINE OA">เปิดแชต</a>` : ''}</div>
+    <ul>${xs.map(r => `<li><p>${esc(r.issue)}</p><p class="lnfix"><span>ที่ควรเป็น</span>${esc(r.expected || '–')}</p><small>${esc(r.source)}</small><em class="lnst ${lnSt(r)}">${esc(r.status || 'ยังไม่ได้แก้')}</em></li>`).join('')}</ul></article>`;
+  }).join('') : `<p class="lnnone">${inDay.length ? 'ไม่มีรายการในสถานะนี้' : 'ไม่พบแท็กที่ไม่ตรงกติกา'}</p>`;
+}
+$('#lnMonth').onchange = () => openLine();
+$('#lnDays').onclick = e => { const b = e.target.closest('button'); if (b) lnPick(b.dataset.d); };
+$('#lnFil').onclick = e => { const b = e.target.closest('button'); if (b) { lnF = b.dataset.f; renderLine(); $(`#lnFil [data-f="${lnF}"]`).focus(); } };
+for (const [id, k] of [['#lnPrev', -1], ['#lnNext', 1]]) $(id).onclick = () => { const h = LN.days.map(d => d.date).sort(), d = h[h.indexOf(lnDay) + k]; if (d) lnPick(d); };
 
 /* ---------------- วิเคราะห์แอดทุกเช้า + แชตกับ AI ---------------- */
 let IA = null, iaChat = null, iaTimer = 0, iaOpen = null, iaSending = false;
