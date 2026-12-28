@@ -103,10 +103,11 @@ const ham = (a, b) => { if (a.length !== b.length) return 999; let n = 0; for (l
 function seedHashes(list) { for (const [id, h] of list) if (id && h && h.length === IH_W * IH_W / 4 && !IH[id]) IH[id] = h; }
 /** คำนวณรหัสรูปที่ยังไม่มี (ทีละ 6 รูป) เสร็จแล้วเรียก done เพื่อวาดใหม่ */
 const ihWait = new Set();
-function ensureHashes(items, done) {
+function ensureHashes(items, done, cap = Infinity) {
   const todo = items.filter(x => x.id && x.url && !IH[x.id] && !ihFail.has(x.id) && !ihBusy.has(x.id));
   // รูปที่อีกหน้ากำลังคำนวณอยู่: รอแล้ววาดหน้านี้ใหม่ด้วยเมื่อเสร็จ
   if (items.some(x => x.id && ihBusy.has(x.id))) ihWait.add(done);
+  if (todo.length > cap) todo.length = cap;   // เกินนี้ทำต่อรอบหน้า (done วาดหน้าใหม่แล้วเรียกซ้ำเอง)
   if (!todo.length) return;
   todo.forEach(x => ihBusy.add(x.id));
   let i = 0;
@@ -678,6 +679,28 @@ function toast(t) {
   el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
+/* โพสต์บนเพจที่ดึงย้อนหลังไว้ (ไม่มีในบันทึกคอนเทนต์) โหลดทีละเดือนตอนเปิดดู ดูได้อย่างเดียว */
+const OLD = {}, OLD_FROM = '2026-01', C_PAGE = 60;   // เดือน ('' = ทุกเดือน) -> {posts, busy, err}
+let cShow = C_PAGE, cKey = '';
+function oldMonths() { const out = []; for (let m = prevMonth(thisMonth()); m >= OLD_FROM; m = prevMonth(m)) out.push(m); return out; }
+function oldPosts(m) {
+  if (m && (m < OLD_FROM || m >= thisMonth())) return [];
+  const o = OLD[m] || OLD[''] && OLD[''].posts && OLD[''];
+  if (!o) {
+    OLD[m] = {busy: true};
+    api('oldPosts', m).then(r => { OLD[m] = {posts: r.posts.map(p => ({...p, code: 'OLD:' + p.post_id, old: true, product: '', ad_ids: '', note: ''}))}; },
+      e => { OLD[m] = {err: e.message}; }).then(renderContent);
+    return [];
+  }
+  if (!o.posts) return [];
+  // โพสต์ที่เพิ่งบันทึกเข้าระบบทีหลัง ไม่ต้องแสดงซ้ำ
+  const t = id => String(id || '').split('_').pop(), have = new Set(D.contents.filter(c => c.post_id).map(c => t(c.post_id)));
+  return o.posts.filter(p => (!m || p.date.startsWith(m)) && !have.has(t(p.post_id)));
+}
+const oldState = m => (m && (m < OLD_FROM || m >= thisMonth()) ? {} : OLD[m] || {});
+/* รูปโพสต์ย้อนหลังเป็นไฟล์เต็มจาก Facebook คำนวณรหัสรูปทีละชุด บนมือถือทำน้อยลงเพื่อประหยัดเน็ต */
+const HASH_CAP = innerWidth < 700 ? 60 : 200;
+
 /* ปฏิทิน */
 let cView = store.get('cad_cview') || 'cal', selDay = today();
 /* ประเภทคอนเทนต์: รายการจากหลังบ้าน (แท็บ Types) สีตามลำดับในรายการ ประเภทเก่าที่ไม่อยู่ในรายการเป็นสีเทา */
@@ -716,9 +739,9 @@ function renderCal(rows) {
   const by = {}; rows.forEach(c => { if ((c.date || '').startsWith(m)) (by[c.date] = by[c.date] || []).push(c); });
   // นับเป็นคอนเทนต์ที่ไม่ซ้ำกัน: โพสต์ที่รูปเหมือนกัน (ลงหลายสาขา) นับเป็น 1 คอนเทนต์
   const mrows = Object.values(by).flat();
-  seedHashes(D.contents.map(c => [c.post_id, c.ihash]));
-  ensureHashes(mrows.map(c => ({id: c.post_id, url: c.thumb})), renderContent);
-  const grp = simGroups(mrows.map(c => ({k: c.code, h: IH[c.post_id]})));
+  seedHashes(rows.map(c => [c.post_id, c.ihash]));
+  ensureHashes(mrows.map(c => ({id: c.post_id, url: c.thumb})), renderContent, HASH_CAP);
+  const grp = yGroups(mrows.map(c => ({k: c.code, h: IH[c.post_id]})));
   const uniq = l => new Set(l.map(c => grp[c.code])).size;
   const max = Math.max(1, ...Object.values(by).map(uniq));
   const total = uniq(mrows), posts = mrows.length;
@@ -756,13 +779,14 @@ function renderContent() {
   fillSelect($('#cPage'), D.pages.map(p => [p.page_id, p.short]));
   fillSelect($('#prodList'), [...new Set(D.contents.map(c => c.product).filter(Boolean))].map(p => [p, '']));
   const mSel = $('#cMonth');
-  const mopts = [['', 'ทุกเดือน'], ...monthsAll().map(m => [m, mLong(m)])];
+  const mopts = [['', 'ทุกเดือน'], ...[...new Set([...monthsAll(), ...oldMonths()])].sort().reverse().map(m => [m, mLong(m)])];
   if (!mSel.dataset.init) { mSel.dataset.init = 1; fillSelect(mSel, mopts, thisMonth()); } else fillSelect(mSel, mopts);
   if (cView === 'cal' && !mSel.value) mSel.value = thisMonth();
   document.querySelectorAll('[data-cv]').forEach(b => { const on = b.dataset.cv === cView; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#cCalWrap').hidden = cView !== 'cal';
   const q = $('#cQ').value.trim().toLowerCase(), m = mSel.value, pg = $('#cPage').value;
-  const base = D.contents.filter(c => (!pg || c.page_id === pg) && (!q || [c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)));
+  const oldP = oldPosts(m), oldS = oldState(m);
+  const base = D.contents.concat(oldP).filter(c => (!pg || c.page_id === pg) && (!q || [c.old ? '' : c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)));
   if (cView === 'cal') renderCal(base);
   const day = cView === 'cal' ? selDay : '', calNoDay = cView === 'cal' && !selDay;
   const list = calNoDay ? [] : base.filter(c => day ? c.date === day : (!m || (c.date || '').startsWith(m)))
@@ -773,9 +797,9 @@ function renderContent() {
   const same = !pg && $('#cSame').checked, groups = [], gi = {};
   let grp = {};
   if (same) {
-    seedHashes(D.contents.map(c => [c.post_id, c.ihash]));
-    ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderContent);
-    grp = simGroups(list.map(c => ({k: c.code, h: IH[c.post_id]})));
+    seedHashes(list.map(c => [c.post_id, c.ihash]));
+    if (m || q) ensureHashes(list.map(c => ({id: c.post_id, url: c.thumb})), renderContent, HASH_CAP);   // "ทุกเดือน" มีเป็นหมื่นรูป ใช้เฉพาะรหัสที่เก็บไว้แล้ว
+    grp = yGroups(list.map(c => ({k: c.code, h: IH[c.post_id]})));
   }
   for (const c of list) {
     const k = same ? grp[c.code] : c.code;
@@ -783,28 +807,35 @@ function renderContent() {
     else { gi[k] = groups.length; groups.push([c]); }
   }
   $('#cListTitle').textContent = calNoDay ? 'คอนเทนต์รายวัน' : (day ? `คอนเทนต์วันที่ ${dLabel(day)}` : 'รายการคอนเทนต์') + ` (${fmt(groups.length)}${groups.length !== list.length ? ` คอนเทนต์ จาก ${fmt(list.length)} โพสต์` : ''})`;
-  const acts = c => `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
-  const box = c => `<input type="checkbox" class="csel" data-sel="${esc(c.code)}" aria-label="เลือก ${esc(c.code)}"${SEL.has(c.code) ? ' checked' : ''}>`;
+  const acts = c => c.old ? '' : `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
+  const box = c => c.old ? '' : `<input type="checkbox" class="csel" data-sel="${esc(c.code)}" aria-label="เลือก ${esc(c.code)}"${SEL.has(c.code) ? ' checked' : ''}>`;
   const one = c => `<article class="citem">${thumb(c)}
-      <div class="cmeta">${box(c)}<span class="code">${esc(c.code)}</span><span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
+      <div class="cmeta">${box(c)}${c.old ? '' : `<span class="code">${esc(c.code)}</span>`}<span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${c.old ? '<span class="tag" title="โพสต์ที่ดึงย้อนหลังจาก Facebook ไม่มีรหัสคอนเทนต์">โพสต์ย้อนหลัง</span>' : stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
       <div class="ctitle">${rowLink(c)}</div>
-      <div class="cfoot"><span class="cact">${acts(c)}</span></div>
+      ${c.old ? '' : `<div class="cfoot"><span class="cact">${acts(c)}</span></div>`}
     </article>`;
   const many = g => {
     const c = g.find(x => x.thumb) || g[0], days = [...new Set(g.map(x => x.date))].sort();
     return `<article class="citem">${thumb(c)}
-      <div class="cmeta"><input type="checkbox" class="csel" data-selg="${esc(g.map(x => x.code).join(','))}" aria-label="เลือกทั้งกลุ่ม"><span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
+      <div class="cmeta">${g.every(x => x.old) ? '' : `<input type="checkbox" class="csel" data-selg="${esc(g.filter(x => !x.old).map(x => x.code).join(','))}" aria-label="เลือกทั้งกลุ่ม">`}<span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
       <div class="ctitle">${rowLink(c)}</div>
       <details class="cmore"><summary>${esc([...new Set(g.map(x => pname(x.page_id)))].join(', '))}</summary>
-        ${g.map(x => `<div class="crow">${box(x)}<span class="code">${esc(x.code)}</span><span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${stTag(x.status)}${x.post_id ? (notYetLive(x) ? '<span class="tag wait">ยังไม่ถึงเวลาโพสต์</span>' : fbUrl(x.url) ? `<a href="${esc(fbUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
+        ${g.map(x => `<div class="crow">${box(x)}${x.old ? '' : `<span class="code">${esc(x.code)}</span>`}<span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${x.old ? '' : stTag(x.status)}${x.post_id ? (notYetLive(x) ? '<span class="tag wait">ยังไม่ถึงเวลาโพสต์</span>' : fbUrl(x.url) ? `<a href="${esc(fbUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
       </details>
     </article>`;
   };
   for (const k of [...SEL]) if (!D.contents.some(c => c.code === k)) SEL.delete(k);
-  $('#cList').innerHTML = list.length ? `<div class="clist">${groups.map(g => g.length > 1 ? many(g) : one(g[0])).join('')}</div>`
-    : `<div class="empty">${calNoDay ? 'กดวันที่ในปฏิทินเพื่อดูคอนเทนต์ที่โพสต์ในวันนั้น (ดูทั้งเดือนได้ที่มุมมอง "รายการ")' : day ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
+  const key = [m, pg, q, day, cView, same].join('|'); if (key !== cKey) { cKey = key; cShow = C_PAGE; }
+  $('#cMoreP').hidden = groups.length <= cShow;
+  $('#cMore').textContent = `ดูเพิ่มอีก ${fmt(Math.min(C_PAGE, groups.length - cShow))} จาก ${fmt(groups.length - cShow)} คอนเทนต์`;
+  $('#cOld').hidden = !(oldS.busy || oldS.err);
+  $('#cOld').innerHTML = oldS.busy ? 'กำลังโหลดโพสต์ย้อนหลัง…' : oldS.err ? `โหลดโพสต์ย้อนหลังไม่สำเร็จ: ${esc(oldS.err)} <button type="button" class="link" id="cOldRe">ลองใหม่</button>` : '';
+  $('#cList').innerHTML = list.length ? `<div class="clist">${groups.slice(0, cShow).map(g => g.length > 1 ? many(g) : one(g[0])).join('')}</div>`
+    : oldS.busy ? '' : `<div class="empty">${calNoDay ? 'กดวันที่ในปฏิทินเพื่อดูคอนเทนต์ที่โพสต์ในวันนั้น (ดูทั้งเดือนได้ที่มุมมอง "รายการ")' : day ? 'วันนี้ยังไม่มีคอนเทนต์' : 'ยังไม่มีคอนเทนต์ในช่วงนี้'}</div>`;
   syncSel();
 }
+$('#cMore').onclick = () => { cShow += C_PAGE; renderContent(); };
+$('#cOld').onclick = e => { if (e.target.id === 'cOldRe') { delete OLD[$('#cMonth').value]; renderContent(); } };
 $('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = cView === 'cal' && $('#cMonth').value === thisMonth() ? today() : ''; renderContent(); }; $('#cPage').onchange = $('#cSame').onchange = renderContent;
 /* เลือกหลายรายการแล้วลบพร้อมกัน */
 function syncSel() {
@@ -1116,7 +1147,8 @@ $('#iGo').onclick = async () => {
 };
 
 /* ---------------- ผลแอดรายคอนเทนต์ (ผลแอดที่ระบบดึงจาก Meta) ---------------- */
-let R = null, rKey = '', rBusy = false, rFresh = false, rSort = {k: 'spend', dir: -1};
+let R = null, rKey = '', rBusy = false, rFresh = false, rSort = {k: 'spend', dir: -1}, rShow = 100;
+const R_PAGE = 100;
 // ค่าเริ่มต้นตอนกดหัวคอลัมน์: ยอดมากไปน้อย ต้นทุนต่อหัวน้อยไปมาก
 const R_DIR = {msgs: -1, cpm: 1, buys: -1, cpb: 1, first: -1, posted: -1, spend: -1, ads: -1};
 function setReportMode(fresh) {
@@ -1135,6 +1167,7 @@ function setReportMode(fresh) {
 }
 const rMonths = () => { if (!R || !R.min) return []; const out = []; let m = R.max.slice(0, 7); while (m >= R.min.slice(0, 7)) { out.push(m); m = prevMonth(m); } return out; };
 const dYear = d => { if (!d) return ''; const [y, m, dd] = ymd(d); return new Date(y, m - 1, dd).toLocaleDateString('th-TH', {day: 'numeric', month: 'short', year: 'numeric'}); };
+const rWhen = d => d && d.length === 7 ? new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, 1).toLocaleDateString('th-TH', {month: 'short', year: '2-digit'}) : dLabel(d);
 const lastDay = m => { const [y, mo] = ymd(m); return m + '-' + pad(new Date(y, mo, 0).getDate()); };
 async function loadReport(force) {
   let from = $('#rFrom').value, to = $('#rTo').value;
@@ -1145,7 +1178,7 @@ async function loadReport(force) {
     const fresh = rFresh, res = await api('adReport', from, to, fresh);  // ครั้งแรกไม่ส่งช่วง หลังบ้านเลือกเดือนล่าสุดที่มีข้อมูลให้
     if (fresh !== rFresh) { rBusy = false; return loadReport(); }
     R = res; $('#rFrom').value = R.from; $('#rTo').value = R.to; rKey = fresh + '|' + R.from + '|' + R.to;
-    renderReport();
+    rShow = R_PAGE; renderReport();
   } catch (err) { $('#rSub').textContent = 'โหลดไม่สำเร็จ: ' + err.message; }
   rBusy = false;
 }
@@ -1157,8 +1190,8 @@ function renderReport() {
   const ms = rMonths(), f = $('#rFrom').value, t = $('#rTo').value;
   const cur = ms.find(m => f === m + '-01' && t === lastDay(m)) || '';
   fillSelect($('#rMonth'), ms.map(m => [m, mLong(m)]), cur);
-  // คอนเทนต์ใหม่: ไม่นับโพสต์ที่ไม่มีในบันทึกคอนเทนต์ (เช่น ภาพสไลด์ที่สร้างจากตัวจัดการโฆษณา)
-  const notOurs = r => rFresh && /^(POST|AD):/.test(r.cid);
+  // คอนเทนต์ใหม่: นับเฉพาะโพสต์บนเพจ ไม่นับโพสต์ที่ไม่ได้ลงเพจ (เช่น ภาพสไลด์ที่สร้างจากตัวจัดการโฆษณา)
+  const notOurs = r => rFresh && !(r.own ?? !/^(POST|AD):/.test(r.cid));
   const xr = R.rows.filter(notOurs), xn = new Set(xr.map(r => r.cid)).size, xs = xr.reduce((s, r) => s + r.spend, 0);
   const brs = [...new Set(R.rows.filter(r => !notOurs(r)).map(r => r.branch))].sort((a, b) => a.localeCompare(b, 'th'));
   fillSelect($('#rBranch'), brs.map(b => [b, b]));
@@ -1170,9 +1203,9 @@ function renderReport() {
   let grp = {};
   if (same) {
     seedHashes(Object.entries(R.hashes || {}).map(([cid, h]) => [rPostId(cid), h]));
-    const cids = [...new Set(R.rows.filter(r => !notOurs(r)).map(r => r.cid))];
-    ensureHashes(cids.map(cid => ({id: rPostId(cid), url: R.imgs[cid]})), renderReport);
-    grp = simGroups(cids.map(cid => ({k: cid, h: IH[rPostId(cid)]})));
+    const cids = [...new Set(R.rows.filter(r => !notOurs(r)).sort((a, b) => b.spend - a.spend).map(r => r.cid))];
+    ensureHashes(cids.map(cid => ({id: rPostId(cid), url: R.imgs[cid]})), renderReport, HASH_CAP);
+    grp = yGroups(cids.map(cid => ({k: cid, h: IH[rPostId(cid)]})));
   }
   const per = {};
   for (const r of R.rows) {
@@ -1207,16 +1240,19 @@ function renderReport() {
     return `<div class="withth">${thumb({thumb: R.imgs[r.cid], url}, 'sm')}<div>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${name}</a>` : name}${n > 1 ? `<div class="mute" style="font-size:12px">รวม ${n} โพสต์ที่รูปเหมือนกัน</div>` : ''}</div></div>`;
   };
   $('#rTbl').innerHTML = rows.length ? `<thead><tr><th>คอนเทนต์</th>${br ? '' : '<th>สาขา</th>'}${th('msgs', 'จำนวนทัก')}${th('cpm', 'งบ/ทัก')}${th('buys', 'จำนวนจอง')}${th('cpb', 'งบ/จอง')}${rFresh ? th('posted', 'วันที่โพสต์') : th('first', 'ยิงครั้งแรก')}${th('spend', 'ค่าใช้จ่าย')}${th('ads', 'จำนวนแอด')}</tr></thead><tbody>${
-    rows.map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td class="n">${dLabel(rFresh ? r.posted : r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
+    rows.slice(0, rShow).map(r => `<tr><td style="min-width:240px">${card(r)}</td>${br ? '' : `<td>${esc([...r.br].join(', '))}</td>`}<td class="n">${fmt(r.msgs)}</td><td class="n">${baht(r.cpm)}</td><td class="n"${r.buys ? ' style="color:var(--acc);font-weight:700"' : ''}>${fmt(r.buys)}</td><td class="n">${baht(r.cpb)}</td><td class="n">${rWhen(rFresh ? r.posted : r.first)}</td><td class="n">${baht(r.spend)}</td><td class="n">${fmt(r.ads)}</td></tr>`).join('')
   }</tbody><tfoot><tr><td>รวม</td>${br ? '' : '<td></td>'}<td class="n">${fmt(tot.msgs)}</td><td class="n">${baht(tot.msgs ? tot.spend / tot.msgs : null)}</td><td class="n">${fmt(tot.buys)}</td><td class="n">${baht(tot.buys ? tot.spend / tot.buys : null)}</td><td></td><td class="n">${baht(tot.spend)}</td><td></td></tr></tfoot>`
     : '<tbody><tr><td class="empty" style="border:0">ไม่มีคอนเทนต์ที่ยิงแอดในช่วงนี้</td></tr></tbody>';
+  $('#rMoreP').hidden = rows.length <= rShow;
+  $('#rMore').textContent = `ดูเพิ่มอีก ${fmt(Math.min(R_PAGE, rows.length - rShow))} จาก ${fmt(rows.length - rShow)} คอนเทนต์`;
   const U = R.unknown;
-  $('#rNote').textContent = (rFresh ? `แสดงเฉพาะคอนเทนต์ที่โพสต์ในช่วงที่เลือก และนับผลแอดตั้งแต่วันโพสต์จนถึงล่าสุด${xn ? ` · ไม่นับโพสต์ที่สร้างจากตัวจัดการโฆษณา (ไม่มีในบันทึกคอนเทนต์) ${fmt(xn)} โพสต์ ${baht(xs)}` : ''}${U && U.newPosts ? ` · เดือนนี้ลงโพสต์บนเพจ ${fmt(U.newPosts)} โพสต์` : ''}${U && U.rows ? ` · มีแอดอีก ${fmt(U.rows)} รายการ (${baht(U.spend)}) ที่ไม่รู้วันโพสต์ (เช่น โพสต์ถูกลบ หรือระบบยังไม่ได้ดึงข้อมูลโพสต์) จึงไม่ได้นับรวม` : ''} · ` : '')
-    + `ข้อมูลจากผลแอดที่ระบบดึงจาก Meta มีตั้งแต่ ${dYear(R.min)} ถึง ${dYear(R.max)}${R.updated ? ' · ดึงล่าสุด ' + R.updated.replace('T', ' ').slice(0, 16) : ''} · จำนวนจองนับจากมูลค่าการซื้อ 1 บาท = 1 จอง · กดหัวคอลัมน์ตัวเลขเพื่อเรียงมากไปน้อย กดอีกครั้งเพื่อเรียงน้อยไปมาก`;
+  $('#rNote').textContent = (rFresh ? `แสดงเฉพาะคอนเทนต์ที่โพสต์ในช่วงที่เลือก และนับผลแอดตั้งแต่วันโพสต์จนถึงล่าสุด${xn ? ` · ไม่นับโพสต์ที่สร้างจากตัวจัดการโฆษณา (ไม่ได้ลงบนเพจ) ${fmt(xn)} โพสต์ ${baht(xs)}` : ''}${U && U.newPosts ? ` · ช่วงนี้ลงโพสต์บนเพจ ${fmt(U.newPosts)} โพสต์` : ''}${U && U.rows ? ` · มีแอดอีก ${fmt(U.rows)} รายการ (${baht(U.spend)}) ที่ไม่รู้วันโพสต์ (เช่น โพสต์ถูกลบ หรือระบบยังไม่ได้ดึงข้อมูลโพสต์) จึงไม่ได้นับรวม` : ''} · ` : '')
+    + `ข้อมูลจากผลแอดที่ระบบดึงจาก Meta มีตั้งแต่ ${dYear(R.min)} ถึง ${dYear(R.max)}${R.updated ? ' · ดึงล่าสุด ' + R.updated.replace('T', ' ').slice(0, 16) : ''} · จำนวนจองนับจากจำนวนครั้งที่ซื้อ${R.monthly && !rFresh ? ` · ก่อน ${dYear(R.dayFrom)} มีผลเป็นรายเดือน จึงแสดงเต็มเดือนเสมอ` : ''} · กดหัวคอลัมน์ตัวเลขเพื่อเรียงมากไปน้อย กดอีกครั้งเพื่อเรียงน้อยไปมาก`;
 }
 $('#rMonth').onchange = () => { const m = $('#rMonth').value; if (!m) return; $('#rFrom').value = m + '-01'; $('#rTo').value = lastDay(m); loadReport(); };
 $('#rFrom').onchange = $('#rTo').onchange = () => { if ($('#rFrom').value && $('#rTo').value && $('#rFrom').value > $('#rTo').value) $('#rTo').value = $('#rFrom').value; loadReport(); };
-$('#rBranch').onchange = $('#rSame').onchange = renderReport;
+$('#rBranch').onchange = $('#rSame').onchange = () => { rShow = R_PAGE; renderReport(); };
+$('#rMore').onclick = () => { rShow += R_PAGE; renderReport(); };
 $('#rSort').onchange = () => { const v = $('#rSort').value; rSort = {k: v.slice(0, -1), dir: v.endsWith('+') ? 1 : -1}; renderReport(); };
 $('#rTbl').onclick = e => {
   const h = e.target.closest('th[data-k]'); if (!h) return;

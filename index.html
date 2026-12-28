@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798450000">
+<link rel="stylesheet" href="style.css?v=1798470000">
 </head>
 <body>
 <header><div class="wrap">
@@ -99,7 +99,9 @@
   </div>
   <div class="listhead"><h2 id="cListTitle">รายการคอนเทนต์</h2><button type="button" class="sm ghost" id="cDayClear" hidden>ดูทั้งเดือน</button></div>
   <div class="cbulk" id="cBulk" hidden role="region" aria-label="รายการที่เลือก"><span>เลือกแล้ว <b id="cBulkN">0</b> รายการ</span><label class="chk"><input type="checkbox" id="cBulkFb"> ลบโพสต์บนเพจ Facebook ด้วย</label><button type="button" class="sm del" id="cBulkDel">ลบที่เลือก</button><button type="button" class="sm ghost" id="cBulkClr">ยกเลิก</button><small class="mute" id="cBulkNote">ลบเฉพาะในเว็บ โพสต์บนเพจยังอยู่</small></div>
+  <p class="mute" id="cOld" role="status" hidden></p>
   <div id="cList"></div>
+  <p id="cMoreP" class="ymore" hidden><button type="button" class="ghost" id="cMore"></button></p>
 </section>
 
 <!-- content form dialog -->
@@ -277,6 +279,7 @@
   <div class="card panel">
     <h2 id="rTblHead">ทุกคอนเทนต์</h2>
     <div class="scroll"><table class="stack" id="rTbl"></table></div>
+    <p id="rMoreP" class="ymore" hidden><button type="button" class="ghost" id="rMore"></button></p>
   </div>
   <p class="mute" id="rNote"></p>
 </section>
@@ -456,6 +459,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798450000"></script>
+<script src="app.js?v=1798470000"></script>
 </body>
 </html>
