@@ -46,7 +46,7 @@ function capi(action, ...args) {
   return memo.get(k);
 }
 function showGate(msg) {
-  store.del(PIN_KEY); store.del(CACHE_KEY);
+  store.del(PIN_KEY); store.del(CACHE_KEY); oldClear();
   document.querySelectorAll('main > section').forEach(s => s.hidden = true);
   $('#gate').hidden = false; $('#who').textContent = ''; document.body.classList.add('locked'); document.body.classList.remove('lnbg');
   $('#pinErr').textContent = msg && !/ไม่ถูกต้อง/.test(msg) ? msg : (msg ? 'PIN ไม่ถูกต้อง' : '');
@@ -66,7 +66,7 @@ async function load() {
   renderAll(); route();
   // โหลดล่วงหน้าเมนูที่ยังไม่ได้เปิด จะได้สลับเมนูแล้วเห็นข้อมูลทันที
   if (can('report') && !R) setTimeout(() => loadReport(), 0);
-  if (can('content')) { setTimeout(prefetchSched, 0); setTimeout(hashAll, 8000); }
+  if (can('content')) { setTimeout(prefetchSched, 0); oldInit(); setTimeout(hashAll, 20000); }
 }
 function warn(t) { $('#warn').hidden = !t; $('#warn').textContent = t || ''; }
 
@@ -245,7 +245,7 @@ function renderDash() {
   // คอนเทนต์
   const bc = byCode();
   const per = {}; sr.filter(s => s.code).forEach(s => (per[s.code] = per[s.code] || []).push(s));
-  const top = Object.entries(per).map(([code, rows]) => ({c: bc[code] || {code, title: '(ลบแล้ว)'}, ...agg(rows)})).sort((x, y) => y.bookings - x.bookings || x.spend - y.spend);
+  const top = Object.entries(per).map(([code, rows]) => ({c: bc[code] || findC(code) || {code, title: '(ไม่พบคอนเทนต์)'}, ...agg(rows)})).sort((x, y) => y.bookings - x.bookings || x.spend - y.spend);
   const mx = Math.max(1, ...top.map(r => r.bookings));
   $('#topBars').innerHTML = top.length ? top.slice(0, 8).map(r => `<div class="row"><span class="lab withth">${thumb(r.c, 'sm')}<span><span class="code">${esc(r.c.code)}</span><br><small class="mute">${esc(pname(r.c.page_id))}</small></span></span><div class="trk"><div class="bl"><div class="b s" style="width:${r.bookings / mx * 60}%"></div><span class="num">${fmt(r.bookings)}</span> จอง · ${baht(r.cpb)}/จอง</div><div class="mute">${esc(r.c.title)}</div></div></div>`).join('') : '<div class="empty">ยังไม่มีแอดที่จับคู่กับคอนเทนต์ในเดือนนี้</div>';
   $('#topTbl').innerHTML = top.length ? `<thead><tr><th>คอนเทนต์</th><th>สาขา</th><th>วันที่ลง</th><th class="n">ค่าแอด</th><th class="n">ทัก</th><th class="n">จอง</th><th class="n">ต้นทุน/ทัก</th><th class="n">ต้นทุน/จอง</th></tr></thead><tbody>${
@@ -655,8 +655,7 @@ $('#cForm').addEventListener('submit', async e => {
       if (editCode) o.code = editCode;
       $('#cMsg').textContent = 'กำลังบันทึก…';
       const c = await api('saveContent', o);
-      const i = D.contents.findIndex(x => x.code === c.code);
-      if (i >= 0) D.contents[i] = c; else D.contents.push(c);
+      putC(c);
       const msg = c.duplicate ? `Post ID นี้บันทึกไว้แล้วเป็น ${c.code}` : (editCode ? 'แก้ไขแล้ว ' : 'บันทึกแล้ว รหัส ') + c.code;
       resetForm(); $('#cMsg').textContent = msg; if (!c.duplicate) $('#cDlg').close(); toast(msg); renderAll();
     }
@@ -670,29 +669,69 @@ function toast(t) {
 
 /* โพสต์บนเพจที่ดึงย้อนหลังไว้ (ไม่มีในบันทึกคอนเทนต์) โหลดทีละเดือนตอนเปิดดู 
    มีรหัสคอนเทนต์และแก้ไขได้เหมือนคอนเทนต์ใหม่ เมื่อบันทึกครั้งแรกหลังบ้านจะย้ายเข้าบันทึกคอนเทนต์ให้ */
-const OLD = {}, OLD_FROM = '2026-01', C_PAGE = 60;   // เดือน ('' = ทุกเดือน) -> {posts, busy, err}
+const OLD_FROM = '2026-01', C_PAGE = 60;
 let cShow = C_PAGE, cKey = '';
+/* เก็บรายการทั้งปีไว้ในเครื่อง (IndexedDB) เปิดเดือนไหนก็ขึ้นทันที แล้วค่อยเช็กของใหม่เบื้องหลัง
+   OLDP = โพสต์ทั้งหมดที่มี, OST[เดือน] = {at: เวลาที่โหลดล่าสุด, busy, err} ('' = ทั้งปี) */
+let OLDP = [];
+const OST = {}, GONE = new Set();
+const oldDb = f => new Promise((res, rej) => {
+  const q = indexedDB.open('cad_old', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv'); q.onerror = () => rej(q.error);
+  q.onsuccess = () => { const t = q.result.transaction('kv', 'readwrite'), r = f(t.objectStore('kv')); t.oncomplete = () => { q.result.close(); res(r.result); }; t.onerror = t.onabort = () => { q.result.close(); rej(t.error); }; };
+});
+let oldSaveT = 0;
+function oldSave() { clearTimeout(oldSaveT); oldSaveT = setTimeout(() => { const at = {}; for (const k in OST) if (OST[k].at) at[k] = OST[k].at; oldDb(s => s.put({posts: OLDP, at}, 'old')).catch(() => {}); }, 1500); }
+function oldClear() { clearTimeout(oldSaveT); try { oldDb(s => s.delete('old')).catch(() => {}); } catch {} }
+let oldInitP = null;
+/** อ่านรายการที่เก็บไว้ในเครื่อง (ครั้งเดียว) แล้วเช็กทั้งปีเบื้องหลังถ้าเก่ากว่า 10 นาที (มือถือโหลดเฉพาะเดือนที่เปิดดู) */
+function oldInit() {
+  return oldInitP = oldInitP || (async () => {
+    try {
+      const c = await oldDb(s => s.get('old'));
+      if (c && c.posts) { const have = new Set(OLDP.map(p => p.code)); OLDP = OLDP.concat(c.posts.filter(p => !have.has(p.code) && !GONE.has(p.code))); for (const k in c.at) OST[k] = {at: c.at[k], ...OST[k]}; renderContent(); }
+    } catch {}
+    if (innerWidth >= 700 && oldAge('') > 6e5) setTimeout(() => loadOld(''), 1500);
+  })();
+}
+const oldAge = m => Date.now() - Math.max((OST[m] || {}).at || 0, (OST[''] || {}).at || 0);
+const oldHas = m => !!((OST[m] || {}).at || (OST[''] || {}).at);
 function oldMonths() { const out = []; for (let m = prevMonth(thisMonth()); m >= OLD_FROM; m = prevMonth(m)) out.push(m); return out; }
+const oldSig = l => l.map(p => [p.code, p.type, p.status, p.title, p.product, p.pick].join('|')).sort().join('\n');
+async function loadOld(m) {
+  const st = OST[m] = OST[m] || {}; if (st.busy) return st.busy;
+  delete st.err;
+  return st.busy = (async () => {
+    const t0 = Date.now(); let changed = true;
+    try {
+      const r = await api('oldPosts', m), was = OLDP.filter(p => !m || p.date.startsWith(m)), loc = new Map(was.map(p => [p.code, p]));
+      const got = r.posts.map(p => ({product: '', ad_ids: '', note: '', brief: {}, pick: false, ...p, code: p.code || 'OLD:' + p.post_id, title: p.title || '(ไม่มีข้อความ)', old: true}))
+        .filter(p => !GONE.has(p.code)).map(p => { const l = loc.get(p.code); return l && (l.updated_at || '') > (p.updated_at || '') ? l : p; });   // เพิ่งแก้ในเครื่องนี้ ใหม่กว่าชุดที่หลังบ้านส่งมา
+      changed = !oldHas(m) || oldSig(was) !== oldSig(got);
+      OLDP = m ? OLDP.filter(p => !p.date.startsWith(m)).concat(got) : got;
+      st.at = t0; oldSave();
+    } catch (e) { if (oldHas(m)) st.at = t0; else st.err = e.message; }
+    st.busy = null;
+    if (changed && D) renderContent();
+  })();
+}
 function oldPosts(m) {
   if (m && (m < OLD_FROM || m >= thisMonth())) return [];
-  const o = OLD[m] || OLD[''] && OLD[''].posts && OLD[''];
-  if (!o) {
-    OLD[m] = {busy: true};
-    api('oldPosts', m).then(r => { OLD[m] = {posts: r.posts.map(p => ({product: '', ad_ids: '', note: '', brief: {}, pick: false, ...p, code: p.code || 'OLD:' + p.post_id, title: p.title || '(ไม่มีข้อความ)', old: true}))}; },
-      e => { OLD[m] = {err: e.message}; }).then(renderContent);
-    return [];
-  }
-  if (!o.posts) return [];
-  // โพสต์ที่เพิ่งบันทึกเข้าระบบทีหลัง ไม่ต้องแสดงซ้ำ
+  // เดือนที่เปิดดู: ข้อมูลเก่ากว่า 3 นาทีเช็กใหม่เบื้องหลัง (ทีมอาจแก้พร้อมกันหลายคน)
+  if (!(OST[m] || {}).err && oldAge(m) > (m ? 18e4 : 6e5)) oldInit().then(() => { if (oldAge(m) > (m ? 18e4 : 6e5)) loadOld(m); });
+  // โพสต์ที่อยู่ในข้อมูลหลักแล้ว ไม่ต้องแสดงซ้ำ
   const t = id => String(id || '').split('_').pop(), have = new Set(D.contents.filter(c => c.post_id).map(c => t(c.post_id)));
-  return o.posts.filter(p => (!m || p.date.startsWith(m)) && !have.has(t(p.post_id)));
+  return OLDP.filter(p => (!m || p.date.startsWith(m)) && !have.has(t(p.post_id)));
 }
 const noCode = c => c.code.startsWith('OLD:');   // เพิ่งดึงมา รอบกลางคืนยังไม่ให้รหัส ดูได้อย่างเดียว
-const findC = code => D.contents.find(c => c.code === code) || Object.values(OLD).flatMap(o => o.posts || []).find(c => c.code === code);
-/** ใส่คอนเทนต์ที่หลังบ้านส่งกลับมาลงในรายการ (โพสต์ย้อนหลังที่เพิ่งแก้ครั้งแรกจะเข้าบันทึกคอนเทนต์ตรงนี้) */
-function putC(c) { const i = D.contents.findIndex(x => x.code === c.code); if (i >= 0) return Object.assign(D.contents[i], c); D.contents.push(c); return c; }
-function dropC(codes) { D.contents = D.contents.filter(c => !codes.has(c.code)); for (const o of Object.values(OLD)) if (o.posts) o.posts = o.posts.filter(c => !codes.has(c.code)); }
-const oldState = m => (m && (m < OLD_FROM || m >= thisMonth()) ? {} : OLD[m] || {});
+const findC = code => D.contents.find(c => c.code === code) || OLDP.find(c => c.code === code);
+/** ใส่คอนเทนต์ที่หลังบ้านส่งกลับมาลงในรายการ */
+function putC(c) {
+  const i = D.contents.findIndex(x => x.code === c.code), j = OLDP.findIndex(x => x.code === c.code);
+  if (j >= 0) { OLDP[j] = {...OLDP[j], ...c, thumb: OLDP[j].thumb || c.thumb}; oldSave(); }
+  if (i >= 0) D.contents[i] = {...D.contents[i], ...c}; else if (j < 0 || c.pick || (c.brief || {}).objective) D.contents.push(c);
+}
+function dropC(codes) { codes.forEach(c => GONE.add(c)); D.contents = D.contents.filter(c => !codes.has(c.code)); OLDP = OLDP.filter(c => !codes.has(c.code)); oldSave(); }
+const oldState = m => m && (m < OLD_FROM || m >= thisMonth()) || oldHas(m) ? {} : (OST[m] || {}).err ? OST[m] : {busy: true};
 /* รูปโพสต์ย้อนหลังเป็นไฟล์เต็มจาก Facebook คำนวณรหัสรูปทีละชุด บนมือถือทำน้อยลงเพื่อประหยัดเน็ต */
 const HASH_CAP = innerWidth < 700 ? 60 : 200;
 /* คำนวณรหัสรูปของโพสต์ย้อนหลังทุกเดือนให้ครบเบื้องหลัง (คอมพิวเตอร์เท่านั้น) ไม่งั้นเดือนที่ยังไม่เคยเปิดจะรวมคอนเทนต์ซ้ำได้ไม่ครบ
@@ -703,8 +742,8 @@ async function hashAll() {
   if (hashAllOn || innerWidth < 700 || !can('content') || store.get(day) === today()) return;
   hashAllOn = true;
   try {
-    if (!(OLD[''] && OLD[''].posts)) { oldPosts(''); while (OLD[''].busy) await new Promise(r => setTimeout(r, 1000)); }
-    const l = OLD[''].posts; if (!l) return;
+    await oldInit(); if (!(OST[''] || {}).at) await loadOld('');
+    const l = OLDP; if (!(OST[''] || {}).at) return;
     seedHashes(l.map(c => [c.post_id, c.ihash]));
     const items = l.map(c => ({id: c.post_id, url: c.thumb}));
     let n = 0;
@@ -766,7 +805,7 @@ function renderCal(rows) {
   const types = {}, seen = new Set(); mrows.forEach(c => { if (seen.has(grp[c.code])) return; seen.add(grp[c.code]); types[c.type || 'อื่นๆ'] = (types[c.type || 'อื่นๆ'] || 0) + 1; });
   const active = Object.keys(by).length;
   $('#calTitle').textContent = mLong(m);
-  $('#calSum').innerHTML = `<span class="chip strong">${fmt(total)} คอนเทนต์</span>${posts !== total ? `<span class="chip">${fmt(posts)} โพสต์ (รวมทุกสาขา)</span>` : ''}<span class="chip">ลง ${fmt(active)} วัน · เฉลี่ย ${active ? (total / active).toFixed(1) : 0} คอนเทนต์/วัน</span>` +
+  $('#calSum').innerHTML = (oldState(m).busy ? '<span class="chip strong" role="status">กำลังโหลดโพสต์ของเดือนนี้…</span>' : '') + `<span class="chip strong">${fmt(total)} คอนเทนต์</span>${posts !== total ? `<span class="chip">${fmt(posts)} โพสต์ (รวมทุกสาขา)</span>` : ''}<span class="chip">ลง ${fmt(active)} วัน · เฉลี่ย ${active ? (total / active).toFixed(1) : 0} คอนเทนต์/วัน</span>` +
     Object.entries(types).sort((a, b) => b[1] - a[1]).map(([t, n]) => `<span class="chip">${typeDot(t)}${esc(t)} ${fmt(n)}</span>`).join('');
   const wd = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
   let h = wd.map(d => `<div class="wd">${d}</div>`).join('') + '<div class="day blank"></div>'.repeat(first);
@@ -851,7 +890,7 @@ function renderContent() {
       </details>
     </article>`;
   };
-  if (SEL.size) { const have = new Set(D.contents.concat(...Object.values(OLD).map(o => o.posts || [])).map(c => c.code)); for (const k of [...SEL]) if (!have.has(k)) SEL.delete(k); }
+  if (SEL.size) { const have = new Set(D.contents.concat(OLDP).map(c => c.code)); for (const k of [...SEL]) if (!have.has(k)) SEL.delete(k); }
   const key = [m, pg, q, day, cView, same, af].join('|'); if (key !== cKey) { cKey = key; cShow = C_PAGE; }
   $('#cMoreP').hidden = groups.length <= cShow;
   $('#cMore').textContent = `ดูเพิ่มอีก ${fmt(Math.min(C_PAGE, groups.length - cShow))} จาก ${fmt(groups.length - cShow)} คอนเทนต์`;
@@ -862,7 +901,7 @@ function renderContent() {
   syncSel();
 }
 $('#cMore').onclick = () => { cShow += C_PAGE; renderContent(); };
-$('#cOld').onclick = e => { if (e.target.id === 'cOldRe') { delete OLD[$('#cMonth').value]; renderContent(); } };
+$('#cOld').onclick = e => { if (e.target.id === 'cOldRe') { delete OST[$('#cMonth').value]; renderContent(); } };
 $('#cQ').oninput = renderContent; $('#cMonth').onchange = () => { selDay = cView === 'cal' && $('#cMonth').value === thisMonth() ? today() : ''; renderContent(); }; $('#cPage').onchange = $('#cAds').onchange = $('#cSame').onchange = renderContent;
 /* เลือกหลายรายการแล้วลบพร้อมกัน */
 function syncSel() {
@@ -1100,7 +1139,7 @@ $('#bLaunch').onclick = async () => {
   try {
     const patch = briefPatch();
     if (!patch.pick) throw new Error('ติ๊ก "เลือกคอนเทนต์นี้ไปยิงแอด" ก่อน');
-    putC(Object.assign(c, await api('updateAd', c.code, patch), {old: false}));
+    putC(await api('updateAd', c.code, patch));
     const r = await api('launchAds', c.code, {check: true});
     box.innerHTML = `<h4>ตรวจแล้ว พร้อมสร้าง (ทุกอย่างหยุดไว้ ยังไม่เสียเงิน)</h4>
       <div>${r.board === 'A' ? 'กระดาน A (บัญชีรวม)' : 'กระดาน B (บัญชีสาขา)'} · สาขา ${esc(r.branch)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · กลุ่ม ${esc(r.audience)}</div>
@@ -1132,7 +1171,7 @@ $('#bForm').addEventListener('submit', async e => {
   $('#bSave').disabled = true; $('#bMsg').textContent = 'กำลังบันทึก…';
   try {
     const u = await api('updateAd', c.code, patch);
-    putC(Object.assign(c, u, {old: false}));
+    putC(u);
     const mv = ['#mSpend', '#mMsgs', '#mBook'].map(s => $(s).value);
     if (isAds && mv.some(v => v !== '')) {
       await api('saveManualStat', c.code, $('#mMonth').value, {spend: num(mv[0]), msgs: num(mv[1]), bookings: num(mv[2])});
@@ -1249,7 +1288,7 @@ async function loadReport(force) {
 }
 // ข้อความบรรทัดแรกของโพสต์ (ไม่นับชื่อแอดที่ Meta ตั้งให้อัตโนมัติ หรือโพสต์ที่ไม่มีข้อความ)
 // รหัสรูปของแถวในรายงาน (ใช้ Post ID เป็นกุญแจ)
-const rPostId = cid => cid.startsWith('POST:') ? cid.slice(5) : ((D && D.contents.find(c => c.code === cid)) || {}).post_id || cid;
+const rPostId = cid => cid.startsWith('POST:') ? cid.slice(5) : ((R && R.codes && R.codes[cid]) || {}).post_id || ((D && findC(cid)) || {}).post_id || cid;
 /** ยอดของคอนเทนต์ใหม่แยกตามเดือนที่ยิง และกระทบยอดกับค่าแอดทั้งเดือนของสาขาที่เลือก
  *  all = แถวคอนเทนต์ทั้งหมดก่อนกรองเดือนที่ยิง, xr = โพสต์ที่ไม่ได้ลงบนเพจ */
 function renderReportMonths(all, xr, br) {
@@ -1932,7 +1971,7 @@ $('#lGo').onclick = async () => {
 function renderAll() {
   if (!D) return;
   $('#who').innerHTML = `${esc(D.me.name)} · ${esc(TEAM_TH[D.me.team] || D.me.team)} <button class="sm" id="logout">ออก</button>`;
-  $('#logout').onclick = () => { store.del(PIN_KEY); store.del(CACHE_KEY); location.reload(); };
+  $('#logout').onclick = () => { store.del(PIN_KEY); store.del(CACHE_KEY); oldClear(); setTimeout(() => location.reload(), 150); };
   const HELLO = {content: 'บันทึกคอนเทนต์ที่ลงเพจทุกครั้ง แล้วติ๊ก "เลือกยิงแอด" ถ้าอยากให้ทีมแอดยิง', ads: 'เริ่มจากคอนเทนต์ที่ "เลือกยิงแล้ว" ใส่ Ad ID หลังยิงเพื่อให้ระบบนับผล', admin: 'ดูภาพรวมทั้งฝ่ายได้ที่ "ภาพรวมรายเดือน"', exec: 'ดูยอดจอง ค่าแอด และต้นทุนต่อจองของแต่ละสาขา', booking: 'ดูยอดจองของตัวเอง และแก้รายการในเมนู "ต้องแก้ไข" ให้ครบเพื่อให้ยอดนับ'};
   $('#hello').hidden = false; $('#hello').innerHTML = `<b>สวัสดี ${esc(D.me.name)}</b> <span>${esc(HELLO[D.me.team] || '')}</span>`;
   renderDash(); renderContent(); renderAds(); renderImport(); renderLeads(); renderOrders(); renderFixMenu(); route();

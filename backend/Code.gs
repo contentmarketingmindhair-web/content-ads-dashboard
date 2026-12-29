@@ -268,8 +268,8 @@ function bootstrapBooking_(full) {
 function bootstrap(fromMonth) { const f = bootstrapFull_(fromMonth); return isBooking_() ? bootstrapBooking_(f) : f; }
 // ข้อมูลชุดเต็ม (ไม่ขึ้นกับว่าใครเปิด) คำนวณครั้งเดียวแล้วเก็บในแคช ทุกคนใช้ร่วมกัน
 function bootstrapFull_(fromMonth) {
-  const contents = rows_('Contents').map(contentOut_);
-  const match = matcher_(contents);
+  const all = rows_('Contents').map(contentOut_);
+  const match = matcher_(all);
   fromMonth = str_(fromMonth) || '0000-00';
   // รวมผลแอดเป็นรายเดือน ต่อ (เดือน, เพจ, รหัสคอนเทนต์)
   const agg = {};
@@ -283,6 +283,10 @@ function bootstrapFull_(fromMonth) {
     if (r.ad_id) a.ads[str_(r.ad_id)] = 1;
   });
   const stats = Object.keys(agg).map(function (k) { const a = agg[k]; a.ads = Object.keys(a.ads).length; a.spend = Math.round(a.spend * 100) / 100; return a; });
+  // โพสต์ย้อนหลังมีเป็นหมื่น หน้าเว็บโหลดแยกด้วย oldPosts ที่นี่ส่งเฉพาะตัวที่เลือกยิง มีบรีฟ หรือมีผลแอดเดือนนี้/เดือนก่อน
+  const nowM = fmtDate_(new Date()).slice(0, 7), lastM = dayAdd_(nowM + '-01', -1).slice(0, 7), used = {};
+  stats.forEach(function (a) { if (a.code && a.month >= lastM) used[a.code] = 1; });
+  const contents = all.filter(function (c) { return c.source !== 'old' || c.pick || c.brief.objective || used[c.code]; });
   const leads = leadsAgg_(fromMonth);
   const audiences = rows_('Audiences').map(function (a) { return { ad_account_id: str_(a.ad_account_id), id: str_(a.id), name: str_(a.name), kind: str_(a.kind) }; });
   const props = PropertiesService.getScriptProperties();
@@ -355,6 +359,7 @@ function adoptOld_(codes, all) {
   if (!Object.keys(want).length || !ss_().getSheetByName('YearPosts')) return [];
   const tail = function (id) { return str_(id).split('_').pop(); }, have = {};
   all.forEach(function (r) { delete want[str_(r.code)]; if (r.post_id) have[tail(r.post_id)] = 1; });
+  if (!Object.keys(want).length) return [];
   const src = rows_('YearPosts').filter(function (r) { return want[str_(r.code)] && !have[tail(r.post_id)]; });
   if (!src.length) return [];
   ensureHeaders_('Contents');
@@ -439,8 +444,8 @@ function editContents(codes, patch) {
   try {
     const s = sheet_('Contents'), who = CURRENT_ ? CURRENT_.name : 'AI', want = {}, out = [];
     codes.forEach(function (c) { want[c] = 1; });
-    adoptOld_(codes, rows_('Contents'));
-    const hit = rows_('Contents').filter(function (r) { return want[str_(r.code)]; });
+    const all = rows_('Contents'), added = adoptOld_(codes, all);
+    const hit = all.concat(added).filter(function (r) { return want[str_(r.code)]; });
     hit.forEach(function (r) { Object.assign(r, set, { updated_at: now_(), updated_by: who }); out.push(contentOut_(r)); });
     // เขียนทีละช่วงแถวที่ติดกัน
     for (let i = 0; i < hit.length;) {
@@ -1179,8 +1184,8 @@ function syncAccount_(acc, range, toks, withAudiences) {
     const link = {};
     list.forEach(function (x) { x.code = match(x.ad_id, x.ad_name, x.story_id); if (x.code) (link[x.code] = link[x.code] || {})[x.ad_id] = x.spend > 0 || (link[x.code][x.ad_id] || false); });
     const res = upsertStats_(list);
-    const cs = sheet_('Contents');
-    rows_('Contents').forEach(function (r) {
+    const cs = sheet_('Contents'), cr = rows_('Contents'), chg = [];
+    cr.forEach(function (r) {
       const l = link[str_(r.code)]; if (!l) return;
       const have = str_(r.ad_ids).split(',').filter(String), add = Object.keys(l).filter(function (a) { return have.indexOf(a) < 0; });
       const live = Object.keys(l).some(function (a) { return l[a]; });
@@ -1188,8 +1193,13 @@ function syncAccount_(acc, range, toks, withAudiences) {
       const newSt = live && (st === 'รอยิงแอด' || st === 'เลือกยิงแล้ว') ? 'กำลังยิง' : st;
       if (!add.length && newSt === st) return;
       r.ad_ids = have.concat(add).join(','); r.status = newSt; r.updated_at = now_(); r.updated_by = 'ดึงจาก Meta';
-      cs.getRange(r._row, 1, 1, SH.Contents.length).setValues([toRow_('Contents', r)]);
+      chg.push(r);
     });
+    // เปลี่ยนหลายแถว (โพสต์ย้อนหลังมีเป็นพัน) เขียนทีเดียวทั้งคอลัมน์ ไม่งั้นช้าและขวางคนบันทึก
+    if (chg.length > 20) ['ad_ids', 'status', 'updated_at', 'updated_by'].forEach(function (k) {
+      cs.getRange(2, SH.Contents.indexOf(k) + 1, cr.length, 1).setValues(cr.map(function (r) { return [r[k]]; }));
+    });
+    else chg.forEach(function (r) { cs.getRange(r._row, 1, 1, SH.Contents.length).setValues([toRow_('Contents', r)]); });
     if (audRows.length) {
       // แทนที่เฉพาะกลุ่มเป้าหมายของบัญชีนี้
       const as = sheet_('Audiences'), keep = rows_('Audiences').filter(function (a) { return str_(a.ad_account_id) !== acc.id; })
@@ -1986,7 +1996,7 @@ function adReport(from, to, posted) {
   contents.forEach(function (c) {
     [c.code, c.post_id ? 'POST:' + c.post_id : ''].forEach(function (k) {
       if (!k || !want[k] || codes[k]) return;
-      codes[k] = { code: c.code, title: str_(c.title, 200), url: str_(c.url, 500), vinfo: c.vinfo };
+      codes[k] = { code: c.code, post_id: c.post_id, title: str_(c.title, 200), url: str_(c.url, 500), vinfo: c.vinfo };
       if (/^https:/.test(c.thumb)) imgs[k] = c.thumb;
     });
   });
@@ -2040,9 +2050,22 @@ function oldPosts(month) {
   month = /^\d{4}-\d{2}$/.test(str_(month)) ? str_(month) : '';
   if (!ss_().getSheetByName('YearPosts')) return { month: month, posts: [] };
   const tail = function (id) { return id.split('_').pop(); }, seen = {}, posts = [];
-  rows_('Contents').forEach(function (r) { if (r.post_id) seen[tail(str_(r.post_id))] = 1; });
-  const st = oldStatus_();
-  rows_('YearPosts').forEach(function (r) {
+  const yp = rows_('YearPosts'), y = {}, st = oldStatus_();
+  yp.forEach(function (r) { y[tail(str_(r.post_id))] = r; });
+  // โพสต์ย้อนหลังที่มีคนแก้แล้วอยู่ในแท็บ Contents ต้องส่งไปด้วย ไม่งั้นหน้าที่เปิดค้างไว้จะเห็นโพสต์หายไป
+  rows_('Contents').forEach(function (r) {
+    const t = tail(str_(r.post_id)); if (t) seen[t] = 1;
+    const d = ymd_(r.date);
+    if (str_(r.source) !== 'old' || !d || (month ? d.slice(0, 7) !== month : d < YEAR_START)) return;
+    const c = contentOut_(r), o = y[t] || {};
+    if (!isCachedImg_(c.thumb) && str_(o.picture)) c.thumb = str_(o.picture, 2000);
+    c.date = d; c.title = str_(c.title, 200); c.ihash = c.ihash || str_(o.ihash, 64); c.vinfo = c.vinfo || str_(o.vinfo, 40);
+    ['product', 'by', 'note', 'ad_ids'].forEach(function (k) { if (!c[k]) delete c[k]; });
+    if (!c.pick) delete c.pick; if (!Object.keys(c.brief).length) delete c.brief;
+    delete c.created_at; delete c.updated_by;
+    posts.push(c);
+  });
+  yp.forEach(function (r) {
     const id = str_(r.post_id), t = tail(id), d = ymd_(r.date);
     if (!id || str_(r.hide) || seen[t] || str_(r.status) !== 'page' || !d || (month ? d.slice(0, 7) !== month : d < YEAR_START)) return;
     seen[t] = 1;
@@ -3514,7 +3537,9 @@ function runCached_(action, fn, args) {
   if (out == null && !FORCE_FRESH_ && !yr) {
     // ข้อมูลเพิ่งเปลี่ยนจากงานเบื้องหลัง (ดึงโพสต์ เก็บรูป ฯลฯ): ส่งชุดล่าสุดที่มีไปก่อน แล้วเตรียมชุดใหม่ใน 1 นาที
     const last = cacheGet_(lastKey), uw = Number(PropertiesService.getScriptProperties().getProperty('USER_WRITE') || 0);
-    if (last && last.d != null && Number(last.v) >= uw) { out = last.d; scheduleWarm_(); }
+    // รายการโพสต์ย้อนหลังทั้งปีใหญ่มาก ใช้ชุดที่ไม่เกิน 15 นาทีได้ (หน้าเว็บเก็บสิ่งที่เพิ่งแก้ไว้เอง และเดือนที่เปิดดูโหลดชุดใหม่ให้)
+    const okOld = action === 'oldPosts' && !args[0] && last && Date.now() - Number(last.v) < 900000;
+    if (last && last.d != null && (okOld || Number(last.v) >= uw)) { out = last.d; scheduleWarm_(); }
   }
   if (out == null) { out = FULL_API_[action].apply(null, args); cachePut_(key, out); if (!yr) cachePut_(lastKey, { v: ver, d: out }); }
   if (isBooking_()) out = action === 'bootstrap' ? bootstrapBooking_(out) : action === 'leadCases' ? bookingCases_(out) : out;
