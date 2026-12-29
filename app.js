@@ -193,7 +193,7 @@ function chg(cur, prev, better = 'up') {
   const cls = better === 'none' ? '' : ((better === 'up') === (p >= 0) ? 'up' : 'dn');
   return `<small class="${cls}">${p >= 0 ? '+' : ''}${p.toFixed(0)}% จากเดือนก่อน</small>`;
 }
-const thumb = (c, cls = '') => { const u = safeUrl(c.thumb); const t = /วิดีโอ|รีล/.test(c.type || '') ? '<span class="play" aria-hidden="true">▶</span>' : ''; return u ? `<a class="th ${cls}" href="${esc(fbUrl(c.url) || u)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">${t}</a>` : `<span class="th none ${cls}" aria-hidden="true">ไม่มีรูป</span>`; };
+const thumb = (c, cls = '') => { const u = safeUrl(c.thumb); const t = isVideo(c) ? '<span class="play" aria-hidden="true">▶</span>' : ''; return u ? `<a class="th ${cls}" href="${esc(fbUrl(c.url) || u)}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">${t}</a>` : `<span class="th none ${cls}" aria-hidden="true">ไม่มีรูป</span>`; };
 addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.closest('.th')) { i.closest('.th').classList.add('none'); i.remove(); } }, true);
 /* ลิงก์โพสต์: แบบเก่า facebook.com/<page>_<post> เปิดในแอป Facebook บนมือถือไม่ได้ เปลี่ยนเป็น facebook.com/<page>/posts/<post> */
 const fbUrl = u => { const m = String(u || '').match(/^https:\/\/www\.facebook\.com\/(\d+)_(\d+)\/?$/); return m ? `https://www.facebook.com/${m[1]}/posts/${m[2]}` : safeUrl(u); };
@@ -668,7 +668,8 @@ function toast(t) {
   el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
-/* โพสต์บนเพจที่ดึงย้อนหลังไว้ (ไม่มีในบันทึกคอนเทนต์) โหลดทีละเดือนตอนเปิดดู ดูได้อย่างเดียว */
+/* โพสต์บนเพจที่ดึงย้อนหลังไว้ (ไม่มีในบันทึกคอนเทนต์) โหลดทีละเดือนตอนเปิดดู 
+   มีรหัสคอนเทนต์และแก้ไขได้เหมือนคอนเทนต์ใหม่ เมื่อบันทึกครั้งแรกหลังบ้านจะย้ายเข้าบันทึกคอนเทนต์ให้ */
 const OLD = {}, OLD_FROM = '2026-01', C_PAGE = 60;   // เดือน ('' = ทุกเดือน) -> {posts, busy, err}
 let cShow = C_PAGE, cKey = '';
 function oldMonths() { const out = []; for (let m = prevMonth(thisMonth()); m >= OLD_FROM; m = prevMonth(m)) out.push(m); return out; }
@@ -677,7 +678,7 @@ function oldPosts(m) {
   const o = OLD[m] || OLD[''] && OLD[''].posts && OLD[''];
   if (!o) {
     OLD[m] = {busy: true};
-    api('oldPosts', m).then(r => { OLD[m] = {posts: r.posts.map(p => ({...p, code: 'OLD:' + p.post_id, old: true, product: '', ad_ids: '', note: ''}))}; },
+    api('oldPosts', m).then(r => { OLD[m] = {posts: r.posts.map(p => ({product: '', ad_ids: '', note: '', brief: {}, pick: false, ...p, code: p.code || 'OLD:' + p.post_id, title: p.title || '(ไม่มีข้อความ)', old: true}))}; },
       e => { OLD[m] = {err: e.message}; }).then(renderContent);
     return [];
   }
@@ -686,6 +687,11 @@ function oldPosts(m) {
   const t = id => String(id || '').split('_').pop(), have = new Set(D.contents.filter(c => c.post_id).map(c => t(c.post_id)));
   return o.posts.filter(p => (!m || p.date.startsWith(m)) && !have.has(t(p.post_id)));
 }
+const noCode = c => c.code.startsWith('OLD:');   // เพิ่งดึงมา รอบกลางคืนยังไม่ให้รหัส ดูได้อย่างเดียว
+const findC = code => D.contents.find(c => c.code === code) || Object.values(OLD).flatMap(o => o.posts || []).find(c => c.code === code);
+/** ใส่คอนเทนต์ที่หลังบ้านส่งกลับมาลงในรายการ (โพสต์ย้อนหลังที่เพิ่งแก้ครั้งแรกจะเข้าบันทึกคอนเทนต์ตรงนี้) */
+function putC(c) { const i = D.contents.findIndex(x => x.code === c.code); if (i >= 0) return Object.assign(D.contents[i], c); D.contents.push(c); return c; }
+function dropC(codes) { D.contents = D.contents.filter(c => !codes.has(c.code)); for (const o of Object.values(OLD)) if (o.posts) o.posts = o.posts.filter(c => !codes.has(c.code)); }
 const oldState = m => (m && (m < OLD_FROM || m >= thisMonth()) ? {} : OLD[m] || {});
 /* รูปโพสต์ย้อนหลังเป็นไฟล์เต็มจาก Facebook คำนวณรหัสรูปทีละชุด บนมือถือทำน้อยลงเพื่อประหยัดเน็ต */
 const HASH_CAP = innerWidth < 700 ? 60 : 200;
@@ -798,7 +804,7 @@ function renderContent() {
   $('#cCalWrap').hidden = cView !== 'cal';
   const q = $('#cQ').value.trim().toLowerCase(), m = mSel.value, pg = $('#cPage').value;
   const oldP = oldPosts(m), oldS = oldState(m);
-  const base = D.contents.concat(oldP).filter(c => (!pg || c.page_id === pg) && (!q || [c.old ? '' : c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)));
+  const base = D.contents.concat(oldP).filter(c => (!pg || c.page_id === pg) && (!q || [noCode(c) ? '' : c.code, c.title, c.post_id, c.product, c.ad_ids].join(' ').toLowerCase().includes(q)));
   if (cView === 'cal') renderCal(base);
   const day = cView === 'cal' ? selDay : '', calNoDay = cView === 'cal' && !selDay;
   const list = calNoDay ? [] : base.filter(c => day ? c.date === day : (!m || (c.date || '').startsWith(m)))
@@ -818,24 +824,24 @@ function renderContent() {
     else { gi[k] = groups.length; groups.push([c]); }
   }
   $('#cListTitle').textContent = calNoDay ? 'คอนเทนต์รายวัน' : (day ? `คอนเทนต์วันที่ ${dLabel(day)}` : 'รายการคอนเทนต์') + ` (${fmt(groups.length)}${groups.length !== list.length ? ` คอนเทนต์ จาก ${fmt(list.length)} โพสต์` : ''})`;
-  const acts = c => c.old ? '' : `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
-  const box = c => c.old ? '' : `<input type="checkbox" class="csel" data-sel="${esc(c.code)}" aria-label="เลือก ${esc(c.code)}"${SEL.has(c.code) ? ' checked' : ''}>`;
+  const acts = c => noCode(c) ? '' : `<button class="sm${c.pick ? ' pri' : ''}" data-brief="${esc(c.code)}">${c.pick ? '✓ เลือกยิงแล้ว' : 'เลือกยิงแอด'}</button><button class="sm ghost" data-edit="${esc(c.code)}">แก้ไข</button><button class="sm ghost del" data-del="${esc(c.code)}">ลบ</button>`;
+  const box = c => noCode(c) ? '' : `<input type="checkbox" class="csel" data-sel="${esc(c.code)}" aria-label="เลือก ${esc(c.code)}"${SEL.has(c.code) ? ' checked' : ''}>`;
   const one = c => `<article class="citem">${thumb(c)}
-      <div class="cmeta">${box(c)}${c.old ? '' : `<span class="code">${esc(c.code)}</span>`}<span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${c.old ? '<span class="tag" title="โพสต์ที่ดึงย้อนหลังจาก Facebook ไม่มีรหัสคอนเทนต์">โพสต์ย้อนหลัง</span>' : stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
+      <div class="cmeta">${box(c)}${noCode(c) ? '' : `<span class="code">${esc(c.code)}</span>`}<span>${dLabel(c.date)}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span><span class="chip sm">${esc(pname(c.page_id))}</span>${c.source === 'ai' ? '<span class="chip sm">AI</span>' : ''}${noCode(c) ? '<span class="tag" title="ระบบจะให้รหัสคอนเทนต์ในรอบกลางคืน">รอรหัส</span>' : stTag(c.status)}${c.post_id ? '' : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}</div>
       <div class="ctitle">${rowLink(c)}</div>
-      ${c.old ? '' : `<div class="cfoot"><span class="cact">${acts(c)}</span></div>`}
+      ${noCode(c) ? '' : `<div class="cfoot"><span class="cact">${acts(c)}</span></div>`}
     </article>`;
   const many = g => {
     const c = g.find(x => x.thumb) || g[0], days = [...new Set(g.map(x => x.date))].sort();
     return `<article class="citem">${thumb(c)}
-      <div class="cmeta">${g.every(x => x.old) ? '' : `<input type="checkbox" class="csel" data-selg="${esc(g.filter(x => !x.old).map(x => x.code).join(','))}" aria-label="เลือกทั้งกลุ่ม">`}<span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
+      <div class="cmeta">${g.every(noCode) ? '' : `<input type="checkbox" class="csel" data-selg="${esc(g.filter(x => !noCode(x)).map(x => x.code).join(','))}" aria-label="เลือกทั้งกลุ่ม">`}<span class="chip sm strong">${(n => n === g.length ? `ลง ${fmt(n)} สาขา` : `${fmt(g.length)} โพสต์ · ${fmt(n)} สาขา`)(new Set(g.map(x => x.page_id)).size)}</span><span>${dLabel(days[0])}${days.length > 1 ? ' – ' + dLabel(days[days.length - 1]) : ''}</span><span class="chip sm">${typeDot(c.type)}${esc(c.type)}</span></div>
       <div class="ctitle">${rowLink(c)}</div>
       <details class="cmore"><summary>${esc([...new Set(g.map(x => pname(x.page_id)))].join(', '))}</summary>
-        ${g.map(x => `<div class="crow">${box(x)}${x.old ? '' : `<span class="code">${esc(x.code)}</span>`}<span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${x.old ? '' : stTag(x.status)}${x.post_id ? (notYetLive(x) ? '<span class="tag wait">ยังไม่ถึงเวลาโพสต์</span>' : fbUrl(x.url) ? `<a href="${esc(fbUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
+        ${g.map(x => `<div class="crow">${box(x)}${noCode(x) ? '' : `<span class="code">${esc(x.code)}</span>`}<span>${esc(pname(x.page_id))}</span><span class="mute">${dLabel(x.date)}</span>${noCode(x) ? '' : stTag(x.status)}${x.post_id ? (notYetLive(x) ? '<span class="tag wait">ยังไม่ถึงเวลาโพสต์</span>' : fbUrl(x.url) ? `<a href="${esc(fbUrl(x.url))}" target="_blank" rel="noopener">ดูโพสต์</a>` : '') : '<span class="tag wait">ยังไม่ใส่ Post ID</span>'}<span class="cact">${acts(x)}</span></div>`).join('')}
       </details>
     </article>`;
   };
-  for (const k of [...SEL]) if (!D.contents.some(c => c.code === k)) SEL.delete(k);
+  if (SEL.size) { const have = new Set(D.contents.concat(...Object.values(OLD).map(o => o.posts || [])).map(c => c.code)); for (const k of [...SEL]) if (!have.has(k)) SEL.delete(k); }
   const key = [m, pg, q, day, cView, same].join('|'); if (key !== cKey) { cKey = key; cShow = C_PAGE; }
   $('#cMoreP').hidden = groups.length <= cShow;
   $('#cMore').textContent = `ดูเพิ่มอีก ${fmt(Math.min(C_PAGE, groups.length - cShow))} จาก ${fmt(groups.length - cShow)} คอนเทนต์`;
@@ -865,6 +871,42 @@ $('#cList').addEventListener('change', e => {
 });
 $('#cBulkClr').onclick = () => { SEL.clear(); syncSel(); };
 $('#cBulkFb').onchange = syncSel;
+/* แก้ไขหลายรายการพร้อมกัน */
+$('#cBulkEdit').onclick = () => {
+  if (!SEL.size) return;
+  const keep = '<option value="">ไม่เปลี่ยน</option>', opt = l => keep + l.map(t => `<option>${esc(t)}</option>`).join('');
+  $('#mForm').reset(); mTypes(''); mTypeBox(false); $('#mTypeAdd').hidden = D.me.team === 'ads'; $('#mStatus').innerHTML = opt(D.statuses); $('#mStatusL').hidden = D.me.team === 'content';
+  $('#mTitle').textContent = `แก้ไขพร้อมกัน ${fmt(SEL.size)} รายการ`; $('#mMsg').textContent = ''; $('#mDlg').showModal();
+};
+const mTypes = v => { $('#mType').innerHTML = '<option value="">ไม่เปลี่ยน</option>' + typeList().map(t => `<option>${esc(t)}</option>`).join(''); $('#mType').value = v; };
+const mTypeBox = on => { $('#mTypeNew').hidden = !on; $('#mTypeAdd').setAttribute('aria-expanded', on); if (on) $('#mTypeName').focus(); };
+$('#mTypeAdd').onclick = () => mTypeBox($('#mTypeNew').hidden);
+async function saveMType() {
+  const n = $('#mTypeName').value.replace(/\s+/g, ' ').trim(); if (!n || $('#mTypeSave').disabled) return;
+  $('#mTypeSave').disabled = true;
+  try { D.types = await api('addType', n); mTypes(n); $('#mTypeName').value = ''; mTypeBox(false); $('#mMsg').textContent = ''; }
+  catch (e) { $('#mMsg').textContent = 'เพิ่มประเภทไม่สำเร็จ: ' + e.message; }
+  $('#mTypeSave').disabled = false;
+}
+$('#mTypeSave').onclick = saveMType;
+$('#mTypeName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveMType(); } });
+$('#mClose').onclick = () => $('#mDlg').close();
+$('#mForm').addEventListener('submit', async e => {
+  e.preventDefault(); if ($('#mSave').disabled) return;
+  const patch = {}; for (const [k, id] of [['type', '#mType'], ['status', '#mStatus'], ['product', '#mProduct'], ['title', '#mName'], ['note', '#mNoteAll']]) { const v = $(id).value.trim(); if (v) patch[k] = v; }
+  if (!Object.keys(patch).length) { $('#mMsg').textContent = 'ใส่ข้อมูลที่จะแก้อย่างน้อย 1 ช่อง'; return; }
+  $('#mSave').disabled = true; $('#mMsg').textContent = 'กำลังบันทึก…';
+  try {
+    const all = [...SEL]; let n = 0;
+    for (let i = 0; i < all.length; i += 500) {
+      const r = await api('editContents', all.slice(i, i + 500), patch);
+      r.contents.forEach(c => { putC(c); SEL.delete(c.code); }); n += r.contents.length;
+    }
+    $('#mDlg').close(); renderAll();
+    toast(`แก้ไขแล้ว ${fmt(n)} รายการ${SEL.size ? ` · ไม่พบ ${fmt(SEL.size)} รายการ ยังเลือกค้างไว้` : ''}`);
+  } catch (err) { $('#mMsg').textContent = 'บันทึกไม่สำเร็จ: ' + err.message; renderContent(); }
+  $('#mSave').disabled = false;
+});
 $('#cBulkDel').onclick = async () => {
   const d = $('#cBulkDel'); if (!SEL.size) return;
   const fb = $('#cBulkFb').checked;
@@ -873,7 +915,7 @@ $('#cBulkDel').onclick = async () => {
   let r;
   try { r = await api('deleteContents', codes, {fb}); }
   catch (err) { d.disabled = false; d.dataset.sure = ''; d.textContent = 'ลบไม่สำเร็จ ลองใหม่'; toast('ลบไม่สำเร็จ: ' + err.message); return; }
-  const set = new Set(r.codes || codes); D.contents = D.contents.filter(c => !set.has(c.code)); SEL.clear();
+  dropC(new Set(r.codes || codes)); SEL.clear();
   (r.fb_failed || []).forEach(f => SEL.add(f.code));
   toast(`ลบแล้ว ${fmt(r.deleted)} รายการ${fb ? ` · ลบบนเพจ ${fmt(r.fb_deleted)} โพสต์` : ''}${r.fb_failed && r.fb_failed.length ? ` · ลบบนเพจไม่ได้ ${r.fb_failed.length} รายการ (${r.fb_failed[0].error}) ยังเลือกค้างไว้` : ''}`);
   renderAll();
@@ -882,7 +924,7 @@ $('#cList').addEventListener('click', async e => {
   const ed = e.target.closest('[data-edit]'), dl = e.target.closest('[data-del]'), br = e.target.closest('[data-brief]');
   if (br) openBrief(br.dataset.brief);
   if (ed) {
-    const c = D.contents.find(x => x.code === ed.dataset.edit); if (!c) return; editCode = c.code;
+    const c = findC(ed.dataset.edit); if (!c) return; editCode = c.code;
     $('#fDate').value = c.date; fillTypes(c.type); $('#fType').value = c.type || ''; $('#fPage').value = c.page_id; $('#fTitle').value = c.title;
     $('#fProduct').value = c.product; $('#fUrl').value = c.url; $('#fPostId').value = c.post_id; $('#fNote').value = c.note;
     $('#cForm').classList.add('editing'); setMode(fMode); $('#cRes').hidden = true;
@@ -892,7 +934,7 @@ $('#cList').addEventListener('click', async e => {
   if (dl) {
     if (dl.dataset.sure !== '1') { dl.dataset.sure = '1'; dl.textContent = 'กดอีกครั้งเพื่อลบ'; setTimeout(() => { if (dl.isConnected) { dl.dataset.sure = ''; dl.textContent = 'ลบ'; } }, 4000); return; }
     dl.disabled = true;
-    try { await api('deleteContent', dl.dataset.del); D.contents = D.contents.filter(c => c.code !== dl.dataset.del); renderAll(); toast('ลบ ' + dl.dataset.del + ' แล้ว'); } catch (err) { dl.disabled = false; dl.textContent = 'ลบไม่สำเร็จ'; }
+    try { await api('deleteContent', dl.dataset.del); dropC(new Set([dl.dataset.del])); renderAll(); toast('ลบ ' + dl.dataset.del + ' แล้ว'); } catch (err) { dl.disabled = false; dl.textContent = 'ลบไม่สำเร็จ'; }
   }
 });
 
@@ -973,7 +1015,7 @@ $('#aTbl').addEventListener('click', async e => {
 /* ---------------- brief dialog ---------------- */
 $('#bNewAud').onchange = () => { $('#bAudNoteL').hidden = !$('#bNewAud').checked; $('#bAud').disabled = $('#bNewAud').checked; };
 function openBrief(code) {
-  const c = D.contents.find(x => x.code === code); if (!c) return; dlgCode = code;
+  const c = findC(code); if (!c) return; dlgCode = code;
   const p = pageMap()[c.page_id] || {}, b = c.brief || {}, isAds = D.me.team !== 'content';
   $('#bTitle').textContent = 'บรีฟยิงแอด ' + c.code; $('#bSub').textContent = c.title + ' · ' + pname(c.page_id);
   $('#bPick').checked = c.pick; $('#bObj').value = b.objective || 'ทักแชต'; $('#bBudget').value = b.budget || ''; $('#bDays').value = b.days || '';
@@ -992,7 +1034,7 @@ function openBrief(code) {
 $('#bClose').onclick = () => $('#dlg').close();
 // กลุ่มเป้าหมายตามกระดาน: B = บัญชีของสาขา, A = บัญชีรวม (กลุ่มที่ชื่อมีสาขานี้ขึ้นก่อน)
 function fillAuds(sel) {
-  const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  const c = findC(dlgCode); if (!c) return;
   const p = pageMap()[c.page_id] || {}, A = D.boardA || {}, isA = $('#bBoard').value === 'A';
   const acc = isA ? A.acc : p.ad_account_id;
   const auds = D.audiences.filter(a => String(a.ad_account_id).replace(/^act_/, '') === String(acc || ''));
@@ -1019,7 +1061,7 @@ function fillAiBrief(r) {
 }
 let aiPoll = 0;
 $('#bAiGo').onclick = async () => {
-  const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  const c = findC(dlgCode); if (!c) return;
   const btn = $('#bAiGo'), box = $('#bAiBox'), code = c.code, run = ++aiPoll;
   btn.disabled = true; box.hidden = false; box.textContent = 'กำลังส่งงานให้ AI…';
   try {
@@ -1042,13 +1084,13 @@ $('#bAiGo').onclick = async () => {
   finally { btn.disabled = false; }
 };
 $('#bLaunch').onclick = async () => {
-  const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  const c = findC(dlgCode); if (!c) return;
   const box = $('#bLaunchBox'), btn = $('#bLaunch');
   btn.disabled = true; box.hidden = false; box.textContent = 'กำลังบันทึกบรีฟและตรวจกับ Meta…';
   try {
     const patch = briefPatch();
     if (!patch.pick) throw new Error('ติ๊ก "เลือกคอนเทนต์นี้ไปยิงแอด" ก่อน');
-    Object.assign(c, await api('updateAd', c.code, patch));
+    putC(Object.assign(c, await api('updateAd', c.code, patch), {old: false}));
     const r = await api('launchAds', c.code, {check: true});
     box.innerHTML = `<h4>ตรวจแล้ว พร้อมสร้าง (ทุกอย่างหยุดไว้ ยังไม่เสียเงิน)</h4>
       <div>${r.board === 'A' ? 'กระดาน A (บัญชีรวม)' : 'กระดาน B (บัญชีสาขา)'} · สาขา ${esc(r.branch)} · ${fmt(r.budget)} บาท/วัน · ${fmt(r.days)} วัน · กลุ่ม ${esc(r.audience)}</div>
@@ -1072,7 +1114,7 @@ $('#bLaunch').onclick = async () => {
   btn.disabled = false;
 };
 $('#bForm').addEventListener('submit', async e => {
-  e.preventDefault(); const c = D.contents.find(x => x.code === dlgCode); if (!c) return;
+  e.preventDefault(); const c = findC(dlgCode); if (!c) return;
   const isAds = D.me.team !== 'content';
   const patch = briefPatch();
   if (patch.pick && !patch.brief.new_audience && !patch.brief.audience_id && !patch.brief.note) { $('#bMsg').textContent = 'เลือกกลุ่มเป้าหมายที่มีอยู่ หรือติ๊กให้ AI คิดกลุ่มใหม่ หรือเขียนกลุ่มที่ต้องการในคำสั่งเพิ่มเติม'; return; }
@@ -1080,7 +1122,7 @@ $('#bForm').addEventListener('submit', async e => {
   $('#bSave').disabled = true; $('#bMsg').textContent = 'กำลังบันทึก…';
   try {
     const u = await api('updateAd', c.code, patch);
-    Object.assign(c, u);
+    putC(Object.assign(c, u, {old: false}));
     const mv = ['#mSpend', '#mMsgs', '#mBook'].map(s => $(s).value);
     if (isAds && mv.some(v => v !== '')) {
       await api('saveManualStat', c.code, $('#mMonth').value, {spend: num(mv[0]), msgs: num(mv[1]), bookings: num(mv[2])});
@@ -1342,8 +1384,8 @@ function yGroups(items) {
  *  เว้นแคปชันที่ขึ้นต้นด้วยแฮชแท็ก เช่น "#ยืดโคนดัดปลาย… #ผมกลางหลัง" เพราะใช้ซ้ำกับลูกค้าหลายคน
  *  แคปชันแบบนั้นรวมเมื่อภาพปกใกล้เคียงกัน (คลิปเดียวกันแต่ปกคนละจังหวะ) เทียบทั้งภาพ ไม่ได้ใช้การจดจำใบหน้า ดู nearVideos
  *  items = [{k, h, title, date, type, url, page}] คืน k -> คีย์กลุ่ม */
-const VID_DAYS = 14;
-const isVideo = ({type, url}) => /รีล|วิดีโอ/.test(type || '') || /\/(reel|videos)\//.test(url || '');
+const VID_DAYS = 14, NO_CAP = /^\(ไม่มีข้อความ\)$/;   // โพสต์ที่ไม่มีแคปชัน ไม่นับว่าข้อความตรงกัน
+const isVideo = ({type, url, vinfo}) => /รีล|วิดีโอ/.test(type || '') || /\/(reel|videos)\//.test(url || '') || /\|\d*[1-9]/.test(vinfo || '');   // เปลี่ยนประเภทเองแล้วก็ยังรู้ว่าเป็นวิดีโอ
 /** เวลาโพสต์ (นาที) และความยาวคลิป (วินาที) จากช่อง vinfo */
 const clipInfo = ({vinfo}) => { const [at, len] = String(vinfo || '').split('|').map(Number); return at && len ? {at, len} : null; };
 /** คลิปรูปรวมจากเทมเพลต ยาวราว 20 วินาทีเท่ากันทุกตัว ความยาวจึงบอกไม่ได้ว่าเป็นคลิปเดียวกัน */
@@ -1365,7 +1407,7 @@ function nearVideos(items) {
   // คลิปเดิมที่ลงคนละสาขาหรือลงซ้ำคนละวัน แคปชันไม่ตรงกันก็ได้: ยาวเท่ากัน (±0.15 วินาที) และภาพปกใกล้กัน
   const len = items.map(x => ({k: x.k, h: x.h, c: x.h && isVideo(x) ? clipInfo(x) : null})).filter(x => x.c && !isTmpl(x.c)).map(x => ({k: x.k, b: hBits(x.h), len: x.c.len})).sort((a, b) => a.len - b.len);
   for (let i = 0; i < len.length; i++) for (let j = i + 1; j < len.length && len[j].len - len[i].len <= .15; j++) if (hDiff(len[i].b, len[j].b) <= 48) out.push([len[i].k, len[j].k]);
-  for (const x of items) if (x.date && isVideo(x) && (x.h || clipInfo(x))) { const t = String(x.title || '').replace(/[\s"“”]+/g, ''); if (t) (by[t] = by[t] || []).push({k: x.k, b: x.h ? hBits(x.h) : null, c: clipInfo(x), d: Date.parse(x.date), p: x.page + '|' + x.date}); }
+  for (const x of items) if (x.date && isVideo(x) && (x.h || clipInfo(x))) { const t = String(x.title || '').replace(NO_CAP, '').replace(/[\s"“”]+/g, ''); if (t) (by[t] = by[t] || []).push({k: x.k, b: x.h ? hBits(x.h) : null, c: clipInfo(x), d: Date.parse(x.date), p: x.page + '|' + x.date}); }
   for (const l of Object.values(by)) {
     const near = l.map(() => ({i: -1, n: 999, n2: 999}));   // ตัวใกล้สุดในเพจ/วันเดียวกัน และระยะของอันดับ 2
     const see = (i, j, n) => { const a = near[i]; if (n < a.n) { a.n2 = a.n; a.n = n; a.i = j; } else if (n < a.n2) a.n2 = n; };
@@ -1393,10 +1435,10 @@ function nearVideos(items) {
   }
   return out;
 }
-function videoKey({title, type, url}) {
-  if (!isVideo({type, url})) return '';
+function videoKey({title, type, url, vinfo}) {
+  if (!isVideo({type, url, vinfo})) return '';
   const t = String(title || ''); if (/^[^\p{L}\p{N}#]*#/u.test(t)) return '';
-  const k = t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '').slice(0, 120);
+  const k = t.replace(NO_CAP, '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '').slice(0, 120);
   return k.length >= 12 ? k : '';
 }
 function sameGroups(items) {

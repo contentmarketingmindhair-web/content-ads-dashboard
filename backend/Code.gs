@@ -76,7 +76,7 @@ const SH = {
   Posts:     ['story_id', 'page_id', 'created', 'title', 'picture', 'url', 'status', 'updated_at', 'ihash'],
   // ผลงานทั้งปี: ผลแอดรวมต่อแอดต่อเดือน (ไม่เก็บรายวัน ไม่งั้นชีตใหญ่เกินไป) และโพสต์ย้อนหลังของทุกเพจ
   AdMonths:  ['key', 'month', 'ad_account_id', 'page_id', 'ad_id', 'ad_name', 'story_id', 'spend', 'msgs', 'buys', 'updated_at'],
-  YearPosts: ['post_id', 'page_id', 'date', 'type', 'title', 'url', 'picture', 'status', 'updated_at', 'ihash', 'vinfo'],
+  YearPosts: ['post_id', 'page_id', 'date', 'type', 'title', 'url', 'picture', 'status', 'updated_at', 'ihash', 'vinfo', 'code', 'hide'],   // code = รหัสคอนเทนต์ของโพสต์ย้อนหลัง, hide = ลบออกจากบันทึกคอนเทนต์แล้ว
   PIN:       ['name', 'team', 'pin', 'owner'],
   Types:     ['name', 'added_by', 'added_at'],
   Log:       ['at', 'who', 'action', 'detail'],
@@ -322,7 +322,7 @@ function saveContent(o, source) {
     const s = sheet_('Contents'), all = rows_('Contents'), c = cleanContent_(o || {});
     const who = CURRENT_ ? CURRENT_.name : 'AI';
     if (o.code) {
-      const r = all.filter(function (x) { return str_(x.code) === str_(o.code); })[0];
+      const r = all.filter(function (x) { return str_(x.code) === str_(o.code); })[0] || adoptOld_([o.code], all)[0];
       if (!r) throw new Error('ไม่พบคอนเทนต์ ' + o.code);
       const upd = Object.assign({}, r, c, { updated_at: now_(), updated_by: who });
       s.getRange(r._row, 1, 1, SH.Contents.length).setValues([toRow_('Contents', upd)]);
@@ -334,7 +334,7 @@ function saveContent(o, source) {
       if (dup) return Object.assign(contentOut_(dup), { duplicate: true });
     }
     const row = Object.assign({}, c, {
-      code: nextCode_(c.date, all.map(function (x) { return x.code; })), created_at: now_(), status: 'รอยิงแอด',
+      code: nextCode_(c.date, all.map(function (x) { return x.code; }).concat(oldCodes_())), created_at: now_(), status: 'รอยิงแอด',
       ad_ids: '', pick: 'FALSE', brief: '', source: source || 'manual', by: c.by || who, updated_at: now_(), updated_by: who
     });
     s.appendRow(toRow_('Contents', row));
@@ -343,12 +343,121 @@ function saveContent(o, source) {
   } finally { lock.releaseLock(); }
 }
 
+/** รหัสคอนเทนต์ที่ให้โพสต์ย้อนหลังไว้แล้ว (แท็บ YearPosts) ใช้กันรหัสซ้ำ */
+function oldCodes_() {
+  const s = ss_().getSheetByName('YearPosts'), n = s ? s.getLastRow() - 1 : 0;
+  return n < 1 ? [] : s.getRange(2, SH.YearPosts.indexOf('code') + 1, n, 1).getValues().map(function (r) { return str_(r[0]); }).filter(function (c) { return /^C\d{4}-/.test(c); });
+}
+/** ย้ายโพสต์ย้อนหลังเข้าแท็บ Contents ด้วยรหัสเดิม เมื่อมีคนแก้ไขหรือเลือกยิงแอดครั้งแรก (ไม่ย้ายทั้งหมด เพราะเว็บโหลดแท็บนี้ทุกครั้งที่เปิด)
+ *  ต้องถือ lock อยู่แล้ว คืนแถวที่เพิ่ม (มี _row) */
+function adoptOld_(codes, all) {
+  const want = {}; codes.forEach(function (c) { if (/^C\d{4}-\d+$/.test(str_(c))) want[str_(c)] = 1; });
+  if (!Object.keys(want).length || !ss_().getSheetByName('YearPosts')) return [];
+  const tail = function (id) { return str_(id).split('_').pop(); }, have = {};
+  all.forEach(function (r) { delete want[str_(r.code)]; if (r.post_id) have[tail(r.post_id)] = 1; });
+  const src = rows_('YearPosts').filter(function (r) { return want[str_(r.code)] && !have[tail(r.post_id)]; });
+  if (!src.length) return [];
+  ensureHeaders_('Contents');
+  const st = oldStatus_(), s = sheet_('Contents'), first = s.getLastRow() + 1, at = now_();
+  const rows = src.map(function (r, i) {
+    return { _row: first + i, code: str_(r.code), created_at: at, date: ymd_(r.date), page_id: mainPage_(r.page_id), type: str_(r.type), title: str_(r.title, 300) || '(ไม่มีข้อความ)', product: '',
+      url: str_(r.url, 500), post_id: str_(r.post_id), by: 'ดึงจากเพจ', note: '', status: st(r.post_id), ad_ids: '', pick: 'FALSE', brief: '', source: 'old', updated_at: at, updated_by: 'ดึงจากเพจ',
+      thumb: str_(r.picture, 2000), media_id: '', ihash: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40) };
+  });
+  s.getRange(first, 1, rows.length, SH.Contents.length).setValues(rows.map(function (r) { return toRow_('Contents', r); }));
+  return rows;
+}
+/** ให้แน่ใจว่าคอนเทนต์อยู่ในแท็บ Contents (ใช้ก่อนงานที่อ่านจากแท็บนั้นโดยตรง) */
+function ensureContent_(code) {
+  if (rows_('Contents').some(function (x) { return str_(x.code) === str_(code); })) return;
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { adoptOld_([code], rows_('Contents')); } finally { lock.releaseLock(); }
+}
+/** สถานะแอดของโพสต์ย้อนหลัง: มีค่าแอดใน 3 วันล่าสุด = กำลังยิง, เคยมีค่าแอด = หยุดยิง, ไม่เคย = รอยิงแอด */
+function oldStatus_() {
+  const ever = {}, live = {}, tail = function (id) { return str_(id).split('_').pop(); };
+  const read = function (name, dateCol, from, fn) {
+    const s = ss_().getSheetByName(name), n = s ? s.getLastRow() - 1 : 0; if (n < 1) return;
+    const H = SH[name], col = function (k) { return s.getRange(2, H.indexOf(k) + 1, n, 1).getValues(); };
+    const ids = col('story_id'), sp = col('spend'), ds = dateCol ? col(dateCol) : null;
+    ids.forEach(function (r, i) { const t = tail(r[0]); if (t && t !== '-' && num_(sp[i][0]) > 0) fn(t, ds ? ymd_(ds[i][0]) : ''); });
+  };
+  const cut = dayAdd_(fmtDate_(new Date()), -3);
+  read('AdMonths', '', '', function (t) { ever[t] = 1; });
+  read('AdStats', 'date', '', function (t, d) { ever[t] = 1; if (d >= cut) live[t] = 1; });
+  return function (id) { const t = tail(id); return live[t] ? 'กำลังยิง' : ever[t] ? 'หยุดยิง' : 'รอยิงแอด'; };
+}
+/** ให้รหัสคอนเทนต์กับโพสต์ย้อนหลังที่ยังไม่มีรหัส เรียงตามวันที่โพสต์ (เดือนปัจจุบันใช้แท็บ Contents อยู่แล้ว) */
+function yearCodes_() {
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  try {
+    yearSheet_('YearPosts'); ensureHeaders_('YearPosts');
+    const s = sheet_('YearPosts'), rows = rows_('YearPosts'), cur = fmtDate_(new Date()).slice(0, 7), max = {}, seen = {};
+    const tail = function (id) { return str_(id).split('_').pop(); };
+    const mark = function (c) { const m = str_(c).match(/^C(\d{4})-(\d+)$/); if (m) max[m[1]] = Math.max(max[m[1]] || 0, +m[2]); };
+    rows_('Contents').forEach(function (r) { mark(r.code); if (r.post_id) seen[tail(r.post_id)] = 1; });
+    rows.forEach(function (r) { mark(r.code); if (str_(r.code)) seen[tail(r.post_id)] = 1; });
+    const todo = rows.filter(function (r) { const d = ymd_(r.date); return !str_(r.code) && str_(r.status) === 'page' && d >= YEAR_START && d.slice(0, 7) < cur; })
+      .sort(function (a, b) { const x = ymd_(a.date) + str_(a.post_id), y = ymd_(b.date) + str_(b.post_id); return x < y ? -1 : x > y ? 1 : 0; });
+    let n = 0;
+    todo.forEach(function (r) {
+      const t = tail(r.post_id); if (!t || seen[t]) return;
+      seen[t] = 1;
+      const d = ymd_(r.date), ym = d.slice(2, 4) + d.slice(5, 7), k = String(max[ym] = (max[ym] || 0) + 1);
+      r.code = 'C' + ym + '-' + (k.length < 3 ? ('00' + k).slice(-3) : k); n++;
+    });
+    if (n) s.getRange(2, SH.YearPosts.indexOf('code') + 1, rows.length, 1).setNumberFormat('@').setValues(rows.map(function (r) { return [str_(r.code)]; }));
+    return n;
+  } finally { lock.releaseLock(); }
+}
+/** กดเรียกเองในตัวแก้ไขสคริปต์: ให้รหัสโพสต์ย้อนหลังทันที แล้วให้หน้าเว็บโหลดข้อมูลใหม่ */
+function yearCodesNow() {
+  const n = yearCodes_();
+  PropertiesService.getScriptProperties().setProperty('USER_WRITE', String(Date.now())); bumpVer_(); yearBump_();
+  console.log('ให้รหัสแล้ว ' + n + ' โพสต์');
+}
+/** ซ่อนโพสต์ย้อนหลังจากบันทึกคอนเทนต์ (ลบในเว็บ) ผลแอดและจำนวนโพสต์ในผลงานทั้งปียังนับเหมือนเดิม ต้องถือ lock อยู่แล้ว */
+function hideOld_(codes, postIds) {
+  const s = ss_().getSheetByName('YearPosts'), m = s ? s.getLastRow() - 1 : 0; if (m < 1) return;
+  const c = {}, t = {}, tail = function (id) { return str_(id).split('_').pop(); };
+  codes.forEach(function (x) { if (str_(x)) c[str_(x)] = 1; }); postIds.forEach(function (x) { if (tail(x)) t[tail(x)] = 1; });
+  ensureHeaders_('YearPosts');
+  const rg = s.getRange(2, SH.YearPosts.indexOf('hide') + 1, m, 1), v = rg.getValues(); let n = 0;
+  rows_('YearPosts').forEach(function (r, i) { if ((c[str_(r.code)] || t[tail(r.post_id)]) && !str_(v[i][0])) { v[i][0] = '1'; n++; } });
+  if (n) rg.setNumberFormat('@').setValues(v);
+}
+/** แก้ไขหลายคอนเทนต์พร้อมกัน เปลี่ยนเฉพาะช่องที่ส่งมา: type, product, title, note และ (ทีมแอด) status */
+function editContents(codes, patch) {
+  codes = (codes || []).map(function (c) { return str_(c); }).filter(String).slice(0, 500);
+  patch = patch || {};
+  const set = {}, max = { type: 30, product: 100, title: 300, note: 1000 };
+  Object.keys(max).forEach(function (k) { if (patch[k] !== undefined && str_(patch[k], max[k])) set[k] = str_(patch[k], max[k]); });
+  if (patch.status !== undefined && (!CURRENT_ || CURRENT_.team !== 'content')) { if (STATUSES.indexOf(patch.status) < 0) throw new Error('สถานะไม่ถูกต้อง'); set.status = patch.status; }
+  if (!codes.length) throw new Error('ยังไม่ได้เลือกคอนเทนต์');
+  if (!Object.keys(set).length) throw new Error('ยังไม่ได้ใส่ข้อมูลที่จะแก้');
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const s = sheet_('Contents'), who = CURRENT_ ? CURRENT_.name : 'AI', want = {}, out = [];
+    codes.forEach(function (c) { want[c] = 1; });
+    adoptOld_(codes, rows_('Contents'));
+    const hit = rows_('Contents').filter(function (r) { return want[str_(r.code)]; });
+    hit.forEach(function (r) { Object.assign(r, set, { updated_at: now_(), updated_by: who }); out.push(contentOut_(r)); });
+    // เขียนทีละช่วงแถวที่ติดกัน
+    for (let i = 0; i < hit.length;) {
+      let j = i; while (j + 1 < hit.length && hit[j + 1]._row === hit[j]._row + 1) j++;
+      s.getRange(hit[i]._row, 1, j - i + 1, SH.Contents.length).setValues(hit.slice(i, j + 1).map(function (r) { return toRow_('Contents', r); }));
+      i = j + 1;
+    }
+    log_(who, 'แก้คอนเทนต์พร้อมกัน ' + hit.length + ' รายการ', JSON.stringify(set).slice(0, 300) + ' ' + out.map(function (c) { return c.code; }).join(', ').slice(0, 1500));
+    return { contents: out, missing: codes.filter(function (c) { return !out.some(function (o) { return o.code === c; }); }) };
+  } finally { lock.releaseLock(); }
+}
 function deleteContent(code) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const r = rows_('Contents').filter(function (x) { return str_(x.code) === str_(code); })[0];
-    if (!r) return true;
-    sheet_('Contents').deleteRow(r._row);
+    if (r) sheet_('Contents').deleteRow(r._row);
+    hideOld_([code], r && r.post_id ? [r.post_id] : []);   // ไม่งั้นโพสต์นี้จะกลับมาเป็นโพสต์ย้อนหลัง
     log_(CURRENT_ ? CURRENT_.name : 'AI', 'ลบคอนเทนต์', code);
     return true;
   } finally { lock.releaseLock(); }
@@ -359,7 +468,11 @@ function deleteContents(codes, opt) {
   opt = opt || {};
   const want = {}; (codes || []).forEach(function (c) { if (str_(c)) want[str_(c)] = 1; });
   if (!Object.keys(want).length) return { deleted: 0, codes: [], fb_deleted: 0, fb_failed: [] };
-  const found = rows_('Contents').filter(function (x) { return want[str_(x.code)]; });
+  const found = rows_('Contents').filter(function (x) { return want[str_(x.code)]; }), inC = {};
+  found.forEach(function (r) { inC[str_(r.code)] = 1; });
+  // โพสต์ย้อนหลังที่ยังไม่ได้ย้ายเข้าแท็บ Contents
+  const olds = ss_().getSheetByName('YearPosts') ? rows_('YearPosts').filter(function (r) { const c = str_(r.code); return c && want[c] && !inC[c]; }) : [];
+  olds.forEach(function (r) { found.push({ code: r.code, post_id: r.post_id, page_id: str_(r.post_id).split('_')[0] }); });
   const ok = {}, failed = []; let fbDel = 0;
   found.forEach(function (r) { ok[str_(r.code)] = 1; });
   if (opt.fb) {
@@ -381,14 +494,16 @@ function deleteContents(codes, opt) {
     const rows = rows_('Contents').filter(function (x) { return ok[str_(x.code)]; }).sort(function (a, b) { return b._row - a._row; });
     const sh = sheet_('Contents');
     rows.forEach(function (r) { sh.deleteRow(r._row); });
+    const done = found.filter(function (r) { return ok[str_(r.code)]; });
+    hideOld_(done.map(function (r) { return r.code; }), done.map(function (r) { return r.post_id; }).filter(String));
     if (opt.fb) {
       try {
         const q = sheet_('IGQueue'), st = SH.IGQueue.indexOf('status') + 1;
         rows_('IGQueue').forEach(function (j) { if (ok[str_(j.code)] && str_(j.status) === 'รอโพสต์') q.getRange(j._row, st).setValue('ยกเลิก'); });
       } catch (e) {}
     }
-    if (rows.length) log_(CURRENT_ ? CURRENT_.name : 'AI', 'ลบคอนเทนต์ ' + rows.length + ' รายการ' + (opt.fb ? ' (ลบบนเพจ ' + fbDel + ')' : ''), rows.map(function (r) { return r.code; }).join(', ').slice(0, 2000));
-    return { deleted: rows.length, codes: rows.map(function (r) { return str_(r.code); }), fb_deleted: fbDel, fb_failed: failed };
+    if (done.length) log_(CURRENT_ ? CURRENT_.name : 'AI', 'ลบคอนเทนต์ ' + done.length + ' รายการ' + (opt.fb ? ' (ลบบนเพจ ' + fbDel + ')' : ''), done.map(function (r) { return r.code; }).join(', ').slice(0, 2000));
+    return { deleted: done.length, codes: done.map(function (r) { return str_(r.code); }), fb_deleted: fbDel, fb_failed: failed };
   } finally { lock.releaseLock(); }
 }
 
@@ -397,7 +512,7 @@ function updateAd(code, patch) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     patch = patch || {};
-    const r = rows_('Contents').filter(function (x) { return str_(x.code) === str_(code); })[0];
+    const all = rows_('Contents'), r = all.filter(function (x) { return str_(x.code) === str_(code); })[0] || adoptOld_([code], all)[0];
     if (!r) throw new Error('ไม่พบคอนเทนต์ ' + code);
     const u = Object.assign({}, r);
     if (patch.ad_ids !== undefined) u.ad_ids = str_(patch.ad_ids, 400).replace(/[^\d,\s]/g, '').split(/[\s,]+/).filter(String).join(',');
@@ -457,6 +572,7 @@ function upsertRows_(name, list, asText) {
 
 function saveManualStat(code, month, v) {
   if (!/^\d{4}-\d{2}$/.test(str_(month))) throw new Error('เดือนไม่ถูกต้อง');
+  ensureContent_(code);
   const c = rows_('Contents').filter(function (x) { return str_(x.code) === str_(code); })[0];
   if (!c) throw new Error('ไม่พบคอนเทนต์ ' + code);
   const page = pages_().filter(function (p) { return p.page_id === str_(c.page_id); })[0] || {};
@@ -1147,7 +1263,8 @@ function importPosts(since, thumbsOnly) {
     // คอนเทนต์ที่โพสต์จากเว็บเป็นวิดีโอ/รีล (ตอนโพสต์ยังไม่มี Post ID) จับคู่ด้วย ID ของวิดีโอ
     const byMedia = {}; all.forEach(function (x) { if (x.media_id && !x.post_id) byMedia[str_(x.media_id)] = x; });
     const pi = H.indexOf('post_id') + 1, ui = H.indexOf('url') + 1;
-    const codes = all.map(function (x) { return x.code; }), out = [];
+    const codes = all.map(function (x) { return x.code; }).concat(oldCodes_()), out = [], oldBy = {};
+    if (ss_().getSheetByName('YearPosts')) rows_('YearPosts').forEach(function (r) { if (str_(r.code)) oldBy[str_(r.post_id).split('_').pop()] = str_(r.code); });
     found.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function (c) {
       const mr = c.target && byMedia[c.target];
       if (mr && !have[c.post_id]) {
@@ -1157,7 +1274,7 @@ function importPosts(since, thumbsOnly) {
       }
       if (have[c.post_id]) return;
       have[c.post_id] = 1;
-      const code = nextCode_(c.date, codes); codes.push(code);
+      const code = oldBy[c.post_id.split('_').pop()] || nextCode_(c.date, codes); codes.push(code);   // โพสต์ย้อนหลังใช้รหัสเดิม
       out.push(toRow_('Contents', Object.assign({}, c, {
         code: code, created_at: now_(), product: '', by: 'ดึงจากเพจ', media_id: '', status: 'รอยิงแอด', ad_ids: '', pick: 'FALSE', brief: '',
         source: 'import', updated_at: now_(), updated_by: 'ดึงจากเพจ'
@@ -1461,7 +1578,7 @@ function publishContent(o) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     ensureHeaders_('Contents');
-    const s = sheet_('Contents'), codes = rows_('Contents').map(function (x) { return x.code; }), out = [];
+    const s = sheet_('Contents'), codes = rows_('Contents').map(function (x) { return x.code; }).concat(oldCodes_()), out = [];
     const note = [str_(o.note, 700), at ? 'ตั้งเวลาโพสต์ ' + Utilities.formatDate(new Date(at * 1000), 'Asia/Bangkok', 'd/M HH:mm') + ' น.' : ''].filter(String).join(' · ');
     results.forEach(function (r) {
       if (!r.ok) return;
@@ -1891,7 +2008,8 @@ function adReport(from, to, posted) {
     const y = yp[tail(k)]; if (!y) return;
     if (str_(y.status) === 'page') own[k] = 1;
     if (!dates[k] && ymd_(y.date)) dates[k] = ymd_(y.date);
-    if (!codes[k] && (str_(y.title) || str_(y.url))) codes[k] = { code: '', title: str_(y.title, 200) || adName[k] || '', url: str_(y.url, 500) };
+    if (!codes[k] && (str_(y.title) || str_(y.url))) codes[k] = { code: str_(y.code), title: str_(y.title, 200) || adName[k] || '', url: str_(y.url, 500) };
+    if (codes[k] && !codes[k].code) codes[k].code = str_(y.code);
     if (codes[k] && !codes[k].vinfo) codes[k].vinfo = str_(y.vinfo, 40);
     if (/^https:/.test(str_(y.picture)) && (!imgs[k] || !isCachedImg_(imgs[k]))) imgs[k] = str_(y.picture, 2000);
     if (!hashes[k] && str_(y.ihash)) hashes[k] = str_(y.ihash, 64);
@@ -1923,11 +2041,12 @@ function oldPosts(month) {
   if (!ss_().getSheetByName('YearPosts')) return { month: month, posts: [] };
   const tail = function (id) { return id.split('_').pop(); }, seen = {}, posts = [];
   rows_('Contents').forEach(function (r) { if (r.post_id) seen[tail(str_(r.post_id))] = 1; });
+  const st = oldStatus_();
   rows_('YearPosts').forEach(function (r) {
     const id = str_(r.post_id), t = tail(id), d = ymd_(r.date);
-    if (!id || seen[t] || str_(r.status) !== 'page' || !d || (month ? d.slice(0, 7) !== month : d < YEAR_START)) return;
+    if (!id || str_(r.hide) || seen[t] || str_(r.status) !== 'page' || !d || (month ? d.slice(0, 7) !== month : d < YEAR_START)) return;
     seen[t] = 1;
-    posts.push({ post_id: id, page_id: mainPage_(r.page_id), date: d, type: str_(r.type), title: str_(r.title, 200), url: str_(r.url, 500), thumb: str_(r.picture, 2000), ihash: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40) });
+    posts.push({ code: str_(r.code), status: st(id), post_id: id, page_id: mainPage_(r.page_id), date: d, type: str_(r.type), title: str_(r.title, 200), url: str_(r.url, 500), thumb: str_(r.picture, 2000), ihash: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40) });
   });
   return { month: month, posts: posts };
 }
@@ -2054,7 +2173,7 @@ function continueYear(e) {
       }
       let more = false;
       try {
-        if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m) : u.k === 'story' ? yearStoryUnit_(u.a, st, left) : u.k === 'fill' ? yearFill_(left, toks) : yearRelink_(left, toks) || videoInfo_(left, toks) || yearThumbs_(left);
+        if (u) more = u.k === 'posts' ? yearPostsUnit_(u.p, u.m, toks) : u.k === 'ads' ? yearAdsUnit_(u.a, u.m) : u.k === 'story' ? yearStoryUnit_(u.a, st, left) : u.k === 'fill' ? yearFill_(left, toks) : yearRelink_(left, toks) || videoInfo_(left, toks) || (yearCodes_(), yearThumbs_(left));
       } catch (e) {
         const msg = str_(e && e.message, 200);
         console.log(u.label + ' ' + (u.m || '') + ': ' + msg);
@@ -2140,7 +2259,7 @@ function yearPutPosts_(list) {
     const old = {}; rows_('YearPosts').forEach(function (r) { old[str_(r.post_id)] = r; });
     list.forEach(function (o) {
       const x = old[o.post_id]; o.updated_at = now_();
-      if (x) { o.ihash = str_(x.ihash, 64); o.vinfo = str_(x.vinfo, 40); if (isCachedImg_(x.picture)) o.picture = str_(x.picture, 2000); }
+      if (x) { o.ihash = str_(x.ihash, 64); o.vinfo = str_(x.vinfo, 40); o.code = str_(x.code); o.hide = str_(x.hide); if (isCachedImg_(x.picture)) o.picture = str_(x.picture, 2000); }
     });
     upsertRows_('YearPosts', list, true);
   } finally { lock.releaseLock(); }
@@ -2385,7 +2504,7 @@ function yearReport(year) {
     const id = str_(r.post_id), t = tail(id), date = ymd_(r.date), own = str_(r.status) === 'page';
     if (!id || byTail[t]) return;   // มีในบันทึกคอนเทนต์แล้ว
     byTail[t] = id;
-    meta[id] = { id: id, code: '', title: str_(r.title, 160), url: str_(r.url), img: str_(r.picture, 2000), date: date, type: str_(r.type), h: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40), own: own ? 1 : 0 };
+    meta[id] = { id: id, code: str_(r.code), title: str_(r.title, 160), url: str_(r.url), img: str_(r.picture, 2000), date: date, type: str_(r.type), h: str_(r.ihash, 64), vinfo: str_(r.vinfo, 40), own: own ? 1 : 0 };
     if (own) tally(date, r.page_id);
   });
   const agg = {}, posts = {}, yearsSeen = {};
@@ -2677,6 +2796,7 @@ function normalizeBrief_(s, auds, pastCount, board) {
 function aiSuggestBrief(code, board) {
   const key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
   if (!key) throw new Error('ยังไม่ได้ใส่คีย์ Claude API');
+  ensureContent_(code);
   const ctx = briefContext_(code, board);
   const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
@@ -2731,6 +2851,7 @@ function aiJobSet_(row, patch) {
 function workerSeen_() { return Number(PropertiesService.getScriptProperties().getProperty('AI_WORKER_SEEN') || 0); }
 function aiRequestBrief(code, board) {
   board = board === 'A' ? 'A' : 'B';
+  ensureContent_(code);
   briefContext_(code, board);  // ตรวจว่าคิดได้ (มีคอนเทนต์ มีกลุ่มเป้าหมาย) ก่อนลงคิว
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
@@ -3257,6 +3378,7 @@ const API_ = {
   saveContent:    { teams: ['content'], fn: function (o) { return saveContent(o, 'manual'); } },
   deleteContent:  { teams: ['content'], fn: deleteContent },
   deleteContents: { teams: ['content'], fn: deleteContents },
+  editContents:   { teams: ['content', 'ads'], fn: editContents },
   startUpload:    { teams: ['content'], fn: startUpload },
   finishUpload:   { teams: ['content'], fn: finishUpload },
   publishContent: { teams: ['content'], fn: publishContent },

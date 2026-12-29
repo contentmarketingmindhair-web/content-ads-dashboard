@@ -6,7 +6,7 @@
 <title>MINDHAIR แดชบอร์ดคอนเทนต์ &amp; ยิงแอด</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=1798491000">
+<link rel="stylesheet" href="style.css?v=1798513000">
 </head>
 <body>
 <header><div class="wrap">
@@ -98,11 +98,29 @@
     <p class="mute calleg">สีเข้มขึ้น = ลงคอนเทนต์มากขึ้นในวันนั้น</p>
   </div>
   <div class="listhead"><h2 id="cListTitle">รายการคอนเทนต์</h2><button type="button" class="sm ghost" id="cDayClear" hidden>ดูทั้งเดือน</button></div>
-  <div class="cbulk" id="cBulk" hidden role="region" aria-label="รายการที่เลือก"><span>เลือกแล้ว <b id="cBulkN">0</b> รายการ</span><label class="chk"><input type="checkbox" id="cBulkFb"> ลบโพสต์บนเพจ Facebook ด้วย</label><button type="button" class="sm del" id="cBulkDel">ลบที่เลือก</button><button type="button" class="sm ghost" id="cBulkClr">ยกเลิก</button><small class="mute" id="cBulkNote">ลบเฉพาะในเว็บ โพสต์บนเพจยังอยู่</small></div>
+  <div class="cbulk" id="cBulk" hidden role="region" aria-label="รายการที่เลือก"><span>เลือกแล้ว <b id="cBulkN">0</b> รายการ</span><label class="chk"><input type="checkbox" id="cBulkFb"> ลบโพสต์บนเพจ Facebook ด้วย</label><button type="button" class="sm pri" id="cBulkEdit">แก้ไขที่เลือก</button><button type="button" class="sm del" id="cBulkDel">ลบที่เลือก</button><button type="button" class="sm ghost" id="cBulkClr">ยกเลิก</button><small class="mute" id="cBulkNote">ลบเฉพาะในเว็บ โพสต์บนเพจยังอยู่</small></div>
   <p class="mute" id="cOld" role="status" hidden></p>
   <div id="cList"></div>
   <p id="cMoreP" class="ymore" hidden><button type="button" class="ghost" id="cMore"></button></p>
 </section>
+
+<!-- แก้ไขหลายคอนเทนต์พร้อมกัน -->
+<dialog id="mDlg"><form id="mForm" autocomplete="off">
+  <h3 id="mTitle">แก้ไขพร้อมกัน</h3>
+  <p class="mute" style="margin:0">เปลี่ยนเฉพาะช่องที่ใส่ ช่องที่เว้นว่างจะคงข้อมูลเดิมของแต่ละคอนเทนต์</p>
+  <div class="two">
+    <div class="mt"><label for="mType">ประเภทคอนเทนต์</label>
+      <div class="ftrow"><select id="mType"></select><button type="button" id="mTypeAdd" class="sm" title="เพิ่มประเภทใหม่" aria-label="เพิ่มประเภทใหม่" aria-expanded="false">+</button></div>
+      <div class="ftrow" id="mTypeNew" hidden><input id="mTypeName" maxlength="30" placeholder="ชื่อประเภทใหม่" aria-label="ชื่อประเภทใหม่"><button type="button" id="mTypeSave" class="sm">เพิ่ม</button></div>
+    </div>
+    <label id="mStatusL">สถานะยิงแอด<select id="mStatus"></select></label>
+  </div>
+  <label>บริการ / สินค้า<input id="mProduct" list="prodList" maxlength="100"></label>
+  <label>หัวข้อคอนเทนต์<input id="mName" maxlength="300"></label>
+  <label>หมายเหตุ<textarea id="mNoteAll" maxlength="1000"></textarea></label>
+  <span class="mute" id="mMsg" role="status"></span>
+  <div class="acts"><button type="button" class="ghost" id="mClose">ยกเลิก</button><button class="pri" id="mSave">บันทึก</button></div>
+</form></dialog>
 
 <!-- content form dialog -->
 <dialog id="cDlg"><div class="cbody"><form class="cform" id="cForm" autocomplete="off">
@@ -465,6 +483,6 @@
 </form></dialog>
 
 <script src="config.js?v=1797580487"></script>
-<script src="app.js?v=1798491000"></script>
+<script src="app.js?v=1798513000"></script>
 </body>
 </html>
