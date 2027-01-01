@@ -2084,7 +2084,8 @@ const YEAR_START = '2026-01';
 const YEAR_RUN_MS = 4 * 60 * 1000;          // ต่อรอบ (Apps Script ให้รันได้ไม่เกิน 6 นาที)
 const YEAR_DAY_MS = 40 * 60 * 1000;         // ต่อวัน (Google ให้ตัวตั้งเวลารันรวม 90 นาที/วัน เหลือไว้ให้งานประจำ)
 const YEAR_SPLIT_RE = /reduce the amount of data|unknown error|timed? ?out|ไม่ตอบกลับ|service temporarily/i;
-const YEAR_RATE_RE = /request limit|too many calls|rate limit|limit reached/i;
+// รวมข้อความของ Google เวลารับส่งข้อมูลถี่เกินไป (อังกฤษ/ไทย) พักแล้วทำต่อ ไม่นับว่างานนั้นพลาด
+const YEAR_RATE_RE = /request limit|too many calls|rate limit|limit reached|bandwidth quota|ส่งข้อมูลไปยัง URL/i;
 
 function yearSheet_(name) {
   let s = ss_().getSheetByName(name);
@@ -2123,6 +2124,13 @@ function yearStart() {
   } finally { lock.releaseLock(); }
   log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'เริ่มดึงผลงานทั้งปี', yearState_());
   return yearProgress_();
+}
+/** กดเรียกใช้เองใน Apps Script: ต่ออายุลิงก์รูปโพสต์ย้อนหลังที่ใกล้หมดหรือหมดแล้ว ครั้งละราว 4 นาที true = ยังเหลือ */
+function yearRelinkNow() {
+  const t0 = Date.now(), more = yearRelink_(function () { return YEAR_RUN_MS - (Date.now() - t0); }, {});
+  yearBump_(); bumpVer_();
+  console.log('ต่ออายุลิงก์รูป ' + (more ? 'ยังเหลือ กดอีกครั้ง' : 'ครบแล้ว'));
+  return more;
 }
 /** กดเรียกใช้เองใน Apps Script เมื่ออยากให้เสร็จเร็วขึ้น ทำต่อครั้งละราว 4 นาที ไม่กินโควตาเวลาของตัวตั้งเวลา */
 function yearRunNow() {
@@ -2447,8 +2455,9 @@ function yearRelink_(left, toks) {
       for (let j = 0; j < by[pid].length; j += 40) {
         if (left() <= 0) { late = true; return; }
         const part = by[pid].slice(j, j + 40);
-        yearBatch_(part, '?fields=id,full_picture', tk).forEach(function (b, k) { if (b && !b.error) got[part[k]] = str_(b.full_picture, 2000); });
-        Utilities.sleep(300);
+        yearBatch_(part, '?fields=id,full_picture', tk).forEach(function (b, k) { if (b && !b.error && b.full_picture) got[part[k]] = str_(b.full_picture, 2000); });
+        if (Object.keys(got).length >= 800) flush();   // เผื่อถูกตัดที่ 6 นาที งานที่ทำแล้วจะไม่หาย
+        Utilities.sleep(1000);
       }
     });
   } finally { flush(); }
