@@ -1388,7 +1388,7 @@ function cacheThumbs_(budget) {
   try {
     const t0 = Date.now(), lim = budget || 240000, folder = thumbFolder_(), toks = {};
     if (folder.getSharingAccess() !== DriveApp.Access.ANYONE_WITH_LINK) folder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    let saved = 0, failed = 0;
+    let saved = 0, failed = 0, news = 0;   // news = รูปที่ไม่ใช่โพสต์ย้อนหลัง ต้องล้างแคชเว็บ
     const fresh = function (postId) {
       const pid = postId.split('_')[0];
       try { const tk = toks[pid] || (toks[pid] = pageToken_(pid)); return graph_(postId, { fields: 'full_picture' }, tk).full_picture || ''; } catch (e) { return ''; }
@@ -1399,7 +1399,8 @@ function cacheThumbs_(budget) {
     };
     const run = function (sheetName, col, idCol, s) {
       const ci = SH[sheetName].indexOf(col) + 1;
-      const all = rows_(sheetName).filter(function (x) { return (str_(x[col]) || /_/.test(str_(x[idCol]))) && !isCachedImg_(x[col]); })
+      // โพสต์ย้อนหลังที่ไม่เคยยิงแอดมีเป็นหมื่น ไม่ต้องเก็บสำเนา ใช้ลิงก์จาก YearPosts ที่ yearRelink_ ต่ออายุให้
+      const all = rows_(sheetName).filter(function (x) { return (str_(x[col]) || /_/.test(str_(x[idCol]))) && !isCachedImg_(x[col]) && !(str_(x.source) === 'old' && str_(x.status) === 'รอยิงแอด'); })
         .sort(function (a, b) { return b._row - a._row; });   // ใหม่ก่อน
       for (let i = 0; i < all.length && Date.now() - t0 < lim; i += 10) {
         const part = all.slice(i, i + 10);
@@ -1415,19 +1416,20 @@ function cacheThumbs_(budget) {
         const ok2 = try2.filter(function (j, k) { return /^https:/.test(u2[k]); }), uu2 = u2.filter(function (u) { return /^https:/.test(u); });
         const r2 = ok2.length ? fetchAll(uu2) : [];
         ok2.forEach(function (j, k) { try { got[j] = saveImgBlob_(r2[k], name(part[j]), folder); } catch (e) {} });
-        part.forEach(function (x, j) { if (got[j]) { s.getRange(x._row, ci).setValue(got[j]); saved++; } else failed++; });
+        part.forEach(function (x, j) { if (got[j]) { s.getRange(x._row, ci).setValue(got[j]); saved++; if (str_(x.source) !== 'old') news++; } else failed++; });
         SpreadsheetApp.flush();
       }
     };
     run('Contents', 'thumb', 'post_id', sheet_('Contents'));
     if (Date.now() - t0 < lim) run('Posts', 'picture', 'story_id', postsSheet_());
-    return { saved: saved, failed: failed, ms: Date.now() - t0 };
+    return { saved: saved, failed: failed, news: news, ms: Date.now() - t0 };
   } finally { pr.deleteProperty('THUMB_RUN'); }
 }
 /** เรียกเองจากตัวแก้ไข: เก็บรูปเก่าทั้งหมด (รันซ้ำได้จนกว่าจะขึ้นว่า saved: 0) */
 function cacheThumbs() { const r = cacheThumbs_(300000); if (r.saved) bumpVer_(); Logger.log(JSON.stringify(r)); return r; }
 function fillPendingThumbs() { const r = fillPendingThumbs_(); Logger.log(JSON.stringify(r)); return r; }
 function hourlyPosts() {
+  const t0 = Date.now();
   try { if (Object.keys(processIgQueue_() || {}).length) bumpVer_(); } catch (e) { Logger.log('IG queue: ' + e); }
   const h = Number(Utilities.formatDate(new Date(), 'Asia/Bangkok', 'H'));
   // ทุก 15 นาทีเฉพาะ 07:00–22:59 (กลางคืนไม่มีคนโพสต์ และประหยัดโควตาเวลารันของ Google 90 นาที/วัน)
@@ -1437,10 +1439,11 @@ function hourlyPosts() {
     const r = importPosts(fmtDate_(new Date(Date.now() - 86400000)));
     if (r && (r.added || r.thumbs || r.linked)) bumpVer_();
     try { if (fillPendingThumbs_().some(function (x) { return x.ok; })) bumpVer_(); } catch (e) {}
-    try { if (cacheThumbs_(60000).saved) bumpVer_(); } catch (e) { Logger.log('cacheThumbs: ' + e); }
+    try { if (cacheThumbs_(60000).news) bumpVer_(); } catch (e) { Logger.log('cacheThumbs: ' + e); }
     try { scheduledPosts(); } catch (e) { Logger.log('scheduledPosts: ' + e); }
   }
-  warmCache();
+  // เตรียมแคชใช้ 2-3 นาที ถ้ารอบนี้ใช้เวลาไปมากแล้วให้แยกไปอีกรอบ ไม่งั้นเกิน 6 นาทีแล้วถูกตัด
+  if (Date.now() - t0 > 150000) scheduleWarm_(); else warmCache();
 }
 function installNightlySync() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (['nightlySync', 'refreshPosts', 'hourlyPosts', 'yearNightly'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
@@ -2081,7 +2084,8 @@ const YEAR_START = '2026-01';
 const YEAR_RUN_MS = 4 * 60 * 1000;          // ต่อรอบ (Apps Script ให้รันได้ไม่เกิน 6 นาที)
 const YEAR_DAY_MS = 40 * 60 * 1000;         // ต่อวัน (Google ให้ตัวตั้งเวลารันรวม 90 นาที/วัน เหลือไว้ให้งานประจำ)
 const YEAR_SPLIT_RE = /reduce the amount of data|unknown error|timed? ?out|ไม่ตอบกลับ|service temporarily/i;
-const YEAR_RATE_RE = /request limit|too many calls|rate limit|limit reached/i;
+// รวมข้อความของ Google เวลารับส่งข้อมูลถี่เกินไป (อังกฤษ/ไทย) พักแล้วทำต่อ ไม่นับว่างานนั้นพลาด
+const YEAR_RATE_RE = /request limit|too many calls|rate limit|limit reached|bandwidth quota|ส่งข้อมูลไปยัง URL/i;
 
 function yearSheet_(name) {
   let s = ss_().getSheetByName(name);
@@ -2120,6 +2124,13 @@ function yearStart() {
   } finally { lock.releaseLock(); }
   log_(CURRENT_ ? CURRENT_.name : 'ตั้งเวลา', 'เริ่มดึงผลงานทั้งปี', yearState_());
   return yearProgress_();
+}
+/** กดเรียกใช้เองใน Apps Script: ต่ออายุลิงก์รูปโพสต์ย้อนหลังที่ใกล้หมดหรือหมดแล้ว ครั้งละราว 4 นาที true = ยังเหลือ */
+function yearRelinkNow() {
+  const t0 = Date.now(), more = yearRelink_(function () { return YEAR_RUN_MS - (Date.now() - t0); }, {});
+  yearBump_(); bumpVer_();
+  console.log('ต่ออายุลิงก์รูป ' + (more ? 'ยังเหลือ กดอีกครั้ง' : 'ครบแล้ว'));
+  return more;
 }
 /** กดเรียกใช้เองใน Apps Script เมื่ออยากให้เสร็จเร็วขึ้น ทำต่อครั้งละราว 4 นาที ไม่กินโควตาเวลาของตัวตั้งเวลา */
 function yearRunNow() {
@@ -2421,7 +2432,7 @@ function yearBatch_(ids, fields, tk) {
 /** ลิงก์รูปของ Facebook หมดอายุใน 4-5 วัน (เวลาอยู่ใน oe=) ขอลิงก์ใหม่ก่อนหมดอายุ รูปในเมนูต่างๆ จะได้ไม่หาย
  *  คืน true ถ้ายังไม่หมดเพราะเวลาหมดก่อน */
 function yearRelink_(left, toks) {
-  const soon = Date.now() / 1000 + 36 * 3600, by = {};
+  const soon = Date.now() / 1000 + 60 * 3600, by = {};   // เผื่อ 2 รอบกลางคืน เพราะลิงก์หมดอายุพร้อมกันเป็นหมื่น
   let n = 0;
   rows_('YearPosts').forEach(function (r) {
     const id = str_(r.post_id), oe = str_(r.picture, 2000).match(/[?&]oe=([0-9a-f]{8})(?:&|$)/i);
@@ -2444,8 +2455,9 @@ function yearRelink_(left, toks) {
       for (let j = 0; j < by[pid].length; j += 40) {
         if (left() <= 0) { late = true; return; }
         const part = by[pid].slice(j, j + 40);
-        yearBatch_(part, '?fields=id,full_picture', tk).forEach(function (b, k) { if (b && !b.error) got[part[k]] = str_(b.full_picture, 2000); });
-        Utilities.sleep(300);
+        yearBatch_(part, '?fields=id,full_picture', tk).forEach(function (b, k) { if (b && !b.error && b.full_picture) got[part[k]] = str_(b.full_picture, 2000); });
+        if (Object.keys(got).length >= 800) flush();   // เผื่อถูกตัดที่ 6 นาที งานที่ทำแล้วจะไม่หาย
+        Utilities.sleep(1000);
       }
     });
   } finally { flush(); }
@@ -3555,6 +3567,10 @@ function warmCache() {
   props.deleteProperty('WARM_PENDING');
   try { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'warmCache') ScriptApp.deleteTrigger(t); }); } catch (e) {}
   if (props.getProperty('WARM_VER') === ver) return;
+  // ทำทีละรอบ: รันซ้อนกันแล้วช้าทุกตัวและเปลืองโควตาเวลารันของ Google
+  const busy = Number(props.getProperty('WARM_RUN') || 0);
+  if (busy && Date.now() - busy < 6.5 * 60000) { scheduleWarm_(); return; }
+  props.setProperty('WARM_RUN', String(Date.now()));
   const m = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM'), y = +m.slice(0, 4), mo = +m.slice(5, 7);
   const d = new Date(y, mo - 1 - 13, 1), from = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
   const keep = CURRENT_; CURRENT_ = { name: 'ระบบ', team: 'admin' }; FORCE_FRESH_ = true;
@@ -3563,16 +3579,17 @@ function warmCache() {
     [['bootstrap', [from]], ['leadCases', [{ month: m, page_id: '' }]], ['adReport', ['', '', false]]].forEach(function (x) {
       try { runCached_(x[0], null, x[1]); } catch (e) { Logger.log('warm ' + x[0] + ': ' + e); }
     });
-  } finally { CURRENT_ = keep; FORCE_FRESH_ = false; }
+  } finally { CURRENT_ = keep; FORCE_FRESH_ = false; props.deleteProperty('WARM_RUN'); props.setProperty('WARM_END', String(Date.now())); }
   if (dataVer_() === ver) props.setProperty('WARM_VER', ver);
 }
-// หลังมีคนบันทึกข้อมูล ตั้งให้เตรียมแคชใหม่อีก 1 นาที (รวมหลายครั้งที่บันทึกติดกันเป็นรอบเดียว)
+// หลังมีคนบันทึกข้อมูล ตั้งให้เตรียมแคชใหม่อีก 1 นาที (รวมหลายครั้งที่บันทึกติดกันเป็นรอบเดียว) และห่างจากรอบก่อนอย่างน้อย 5 นาที
 function scheduleWarm_() {
   try {
     const props = PropertiesService.getScriptProperties();
     if (Date.now() - Number(props.getProperty('WARM_PENDING') || 0) < 10 * 60000) return;
     props.setProperty('WARM_PENDING', String(Date.now()));
-    ScriptApp.newTrigger('warmCache').timeBased().after(60000).create();
+    const now = Date.now(), run = Number(props.getProperty('WARM_RUN') || 0), end = run && now - run < 6.5 * 60000 ? now : Number(props.getProperty('WARM_END') || 0);
+    ScriptApp.newTrigger('warmCache').timeBased().after(Math.max(60000, end + 5 * 60000 - now)).create();
   } catch (e) { Logger.log('scheduleWarm: ' + e); }
 }
 
